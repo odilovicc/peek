@@ -11,8 +11,8 @@ struct IslandButtonStyle: ButtonStyle {
     var prominent = true
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .padding(.horizontal, 16).padding(.vertical, 7)
+            .font(.system(size: 14, weight: .semibold))
+            .padding(.horizontal, 20).padding(.vertical, 9)
             .foregroundStyle(prominent ? Color.black : Color.white)
             .background(Capsule().fill(prominent ? Color.white : IslandPalette.fill))
             .opacity(configuration.isPressed ? 0.7 : 1)
@@ -40,12 +40,12 @@ struct OnboardingView: View {
 
             if model.step != .done {
                 Button { model.cancel() } label: {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                         .foregroundStyle(IslandPalette.secondary)
-                        .frame(width: 22, height: 22).background(Circle().fill(IslandPalette.fill))
+                        .frame(width: 26, height: 26).background(Circle().fill(IslandPalette.fill))
                 }
                 .buttonStyle(.plain)
-                .padding(12)
+                .padding(14)
             }
         }
         .foregroundStyle(.white)
@@ -56,24 +56,24 @@ struct OnboardingView: View {
 private struct WelcomeStep: View {
     let model: OnboardingModel
     var body: some View {
-        HStack(spacing: 18) {
-            Image(systemName: "faceid").font(.system(size: 46, weight: .light)).foregroundStyle(IslandPalette.green)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Peek").font(.system(size: 22, weight: .bold))
-                Text("Разблокируй Мак взглядом").font(.system(size: 13)).foregroundStyle(IslandPalette.secondary)
-                Button("Настроить") { model.begin() }.buttonStyle(IslandButtonStyle()).padding(.top, 6)
+        HStack(spacing: 24) {
+            Image(systemName: "faceid").font(.system(size: 58, weight: .light)).foregroundStyle(IslandPalette.green)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Peek").font(.system(size: 26, weight: .bold))
+                Text("Разблокируй Мак взглядом").font(.system(size: 15)).foregroundStyle(IslandPalette.secondary)
+                Button("Настроить") { model.begin() }.buttonStyle(IslandButtonStyle()).padding(.top, 8)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, 36)
     }
 }
 
 private struct PermissionsStep: View {
     let model: OnboardingModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Нужны два разрешения").font(.system(size: 15, weight: .semibold))
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Нужны два разрешения").font(.system(size: 17, weight: .semibold))
             row("camera.fill", "Камера", "чтобы видеть лицо", model.cameraGranted) { model.grantCamera() }
             row("keyboard", "Универсальный доступ", "чтобы вводить пароль", model.accessibilityGranted) { model.grantAccessibility() }
             HStack {
@@ -84,19 +84,19 @@ private struct PermissionsStep: View {
                     .opacity(model.canContinueFromPermissions ? 1 : 0.4)
             }
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 32)
     }
 
     private func row(_ icon: String, _ title: String, _ hint: String, _ granted: Bool, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).frame(width: 22).foregroundStyle(IslandPalette.secondary)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 13, weight: .medium))
-                Text(hint).font(.system(size: 11)).foregroundStyle(IslandPalette.secondary)
+        HStack(spacing: 14) {
+            Image(systemName: icon).font(.system(size: 16)).frame(width: 26).foregroundStyle(IslandPalette.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 14, weight: .medium))
+                Text(hint).font(.system(size: 12)).foregroundStyle(IslandPalette.secondary)
             }
             Spacer()
             if granted {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(IslandPalette.green).font(.system(size: 18))
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(IslandPalette.green).font(.system(size: 21))
             } else {
                 Button("Разрешить", action: action).buttonStyle(IslandButtonStyle(prominent: false))
             }
@@ -107,16 +107,16 @@ private struct PermissionsStep: View {
 private struct ScanStep: View {
     let model: OnboardingModel
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 18) {
             FaceScanRing(session: model.session, captureSession: model.core.camera.session, finished: model.scanFinished)
-                .frame(width: 196, height: 196)
+                .frame(width: 244, height: 244)
             Text(model.session.feedback.message)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(feedbackColor)
                 .contentTransition(.opacity)
                 .animation(.easeInOut(duration: 0.2), value: model.session.feedback)
         }
-        .padding(.top, 10)
+        .padding(.top, 14)
     }
 
     private var feedbackColor: Color {
@@ -133,15 +133,16 @@ private struct PasswordStep: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Пароль от Мака").font(.system(size: 15, weight: .semibold))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Пароль от Мака").font(.system(size: 17, weight: .semibold))
             Text("Peek введёт его за тебя, когда узнает лицо. Хранится зашифрованным под Touch ID.")
-                .font(.system(size: 11)).foregroundStyle(IslandPalette.secondary)
+                .font(.system(size: 12)).foregroundStyle(IslandPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
                 SecureField("Пароль", text: Binding(get: { model.password }, set: { model.password = $0 }))
                     .textFieldStyle(.plain)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .font(.system(size: 14))
+                    .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Capsule().fill(IslandPalette.fill))
                     .focused($focused)
                     .onSubmit { model.savePassword() }
@@ -151,9 +152,9 @@ private struct PasswordStep: View {
                 }
                 .buttonStyle(IslandButtonStyle())
             }
-            Text(model.passwordError ?? " ").font(.system(size: 11, weight: .medium)).foregroundStyle(.orange)
+            Text(model.passwordError ?? " ").font(.system(size: 12, weight: .medium)).foregroundStyle(.orange)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, 32)
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focused = true } }
     }
 }
@@ -168,8 +169,8 @@ private struct DoneStep: View {
                     .stroke(IslandPalette.green, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                     .padding(16)
             }
-            .frame(width: 60, height: 60)
-            Text("Готово").font(.system(size: 15, weight: .semibold))
+            .frame(width: 72, height: 72)
+            Text("Готово").font(.system(size: 17, weight: .semibold))
         }
         .onAppear { withAnimation(.easeOut(duration: 0.45).delay(0.1)) { drawn = true } }
     }
@@ -198,7 +199,7 @@ struct FaceScanRing: View {
     var body: some View {
         GeometryReader { proxy in
             let side = min(proxy.size.width, proxy.size.height)
-            let previewDiameter = side - 52
+            let previewDiameter = side - 62
             ZStack {
                 CameraPreviewView(session: captureSession)
                     .frame(width: previewDiameter, height: previewDiameter)
@@ -213,7 +214,7 @@ struct FaceScanRing: View {
                     let angle = Double(i) / Double(tickCount) * 360
                     Capsule()
                         .fill(color(at: angle))
-                        .frame(width: 3, height: length(at: angle))
+                        .frame(width: 3.5, height: length(at: angle))
                         .offset(y: -(previewDiameter / 2 + 10 + length(at: angle) / 2))
                         .rotationEffect(.degrees(angle))
                         .animation(.easeOut(duration: 0.18), value: length(at: angle))
@@ -249,8 +250,8 @@ struct FaceScanRing: View {
     }
 
     private func length(at angle: Double) -> CGFloat {
-        guard !finished, let turn = session.headTurn else { return 9 }
+        guard !finished, let turn = session.headTurn else { return 11 }
         let falloff = max(0, 1 - distance(turn.angle, angle) / 30)
-        return 9 + CGFloat(falloff * turn.progress) * 9
+        return 11 + CGFloat(falloff * turn.progress) * 11
     }
 }

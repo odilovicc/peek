@@ -193,7 +193,7 @@ final class UnlockCoordinator {
         let size = Self.size(for: next)
         if wasHidden {
             island.present(LockIslandView(coordinator: self), size: size,
-                           canvas: CGSize(width: 520, height: 200), onLockScreen: true, takesKeyFocus: false)
+                           canvas: CGSize(width: 580, height: 240), onLockScreen: true, takesKeyFocus: false)
         } else {
             island.resize(to: size)
         }
@@ -202,10 +202,10 @@ final class UnlockCoordinator {
     static func size(for phase: Phase) -> CGSize {
         let top = NotchGeometry.preferred().contentTopPadding
         let body: CGSize = switch phase {
-        case .hidden, .armed: CGSize(width: 250, height: 44)
-        case .scanning, .success: CGSize(width: 250, height: 52)
-        case .failure: CGSize(width: 300, height: 58)
-        case .notice: CGSize(width: 340, height: 52)
+        case .hidden, .armed: CGSize(width: 310, height: 60)
+        case .scanning, .success: CGSize(width: 310, height: 64)
+        case .failure: CGSize(width: 350, height: 72)
+        case .notice: CGSize(width: 400, height: 64)
         }
         return CGSize(width: body.width, height: body.height + top)
     }

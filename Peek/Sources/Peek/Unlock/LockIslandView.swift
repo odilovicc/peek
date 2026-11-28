@@ -7,17 +7,17 @@ struct LockIslandView: View {
     @State private var shake: CGFloat = 0
 
     var body: some View {
-        HStack(spacing: 12) {
-            icon.frame(width: 30, height: 30)
+        HStack(spacing: 14) {
+            icon.frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14, weight: .semibold))
+                Text(title).font(.system(size: 16, weight: .semibold))
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 11)).foregroundStyle(IslandPalette.secondary)
+                    Text(subtitle).font(.system(size: 12)).foregroundStyle(IslandPalette.secondary)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 26)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
         .offset(x: shake)
@@ -31,18 +31,18 @@ struct LockIslandView: View {
     @ViewBuilder private var icon: some View {
         switch coordinator.phase {
         case .scanning:
-            Image(systemName: "faceid").font(.system(size: 26, weight: .light))
+            Image(systemName: "faceid").font(.system(size: 31, weight: .light))
                 .symbolEffect(.pulse, options: .repeating)
         case .success:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 26))
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 31))
                 .foregroundStyle(IslandPalette.green)
                 .symbolEffect(.bounce, value: coordinator.phase)
         case .failure:
-            Image(systemName: "faceid").font(.system(size: 26, weight: .light)).foregroundStyle(.orange)
+            Image(systemName: "faceid").font(.system(size: 31, weight: .light)).foregroundStyle(.orange)
         case .notice:
-            Image(systemName: "exclamationmark.circle").font(.system(size: 24)).foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.circle").font(.system(size: 28)).foregroundStyle(.orange)
         case .armed, .hidden:
-            Image(systemName: "faceid").font(.system(size: 26, weight: .light)).foregroundStyle(IslandPalette.secondary)
+            Image(systemName: "faceid").font(.system(size: 31, weight: .light)).foregroundStyle(IslandPalette.secondary)
         }
     }
 

@@ -32,11 +32,11 @@ final class OnboardingModel {
     var size: CGSize {
         let top = NotchGeometry.preferred().contentTopPadding
         let body: CGSize = switch step {
-        case .welcome: CGSize(width: 380, height: 150)
-        case .permissions: CGSize(width: 400, height: 196)
-        case .scan: CGSize(width: 340, height: 300)
-        case .password: CGSize(width: 400, height: 170)
-        case .done: CGSize(width: 280, height: 150)
+        case .welcome: CGSize(width: 440, height: 184)
+        case .permissions: CGSize(width: 470, height: 244)
+        case .scan: CGSize(width: 400, height: 372)
+        case .password: CGSize(width: 470, height: 206)
+        case .done: CGSize(width: 320, height: 184)
         }
         return CGSize(width: body.width, height: body.height + top)
     }
