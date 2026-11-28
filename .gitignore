@@ -4,3 +4,4 @@ build/
 glance/
 diag/enroll_diag
 .DS_Store
+Peek/Resources/ArcFace.mlmodelc/
