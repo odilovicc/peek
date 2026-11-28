@@ -85,3 +85,16 @@ live values (the `enroll_diag` tool built into the app).
 - SecurityAgent dialogs are fragile; typing may fail for some.
 - If the Secure Enclave key fails without entitlements: free Apple ID signing via Xcode, or plain
   Keychain storage.
+
+## Milestone 1 results (2026-11-28) — all passed
+
+Spike app: `Spike/` (built with `scripts/bundle.sh Spike PeekSpike dev.peek.spike`).
+
+| Risk | Result |
+|---|---|
+| Secure Enclave key, self-signed build, no entitlements | ✅ CryptoKit SE key with `biometryCurrentSet`; vault written with no prompt; one Touch ID unwraps (176 ms); same `LAContext` unwraps again with no prompt (11 ms) |
+| Window visible on the lock screen | ✅ SkyLight space delegation works on macOS 15.7.3 |
+| Typing password on the lock screen | ✅ CGEvent at HID tap, Accessibility granted; unlocked 3.6 s after lock (3 s delay + typing) |
+| Stable signing without Xcode | ✅ self-signed "Peek Dev" identity; DR = `certificate leaf = H"…"`, TCC grants survive rebuilds |
+
+Also known from diagnostics: Vision's ANE path fails on this Mac → CPU fallback is mandatory.
