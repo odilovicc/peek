@@ -1,5 +1,4 @@
-// Peek — menu-bar app. Milestone 3: onboarding in the island + diagnostics window.
-// The lock-screen scanner arrives in milestone 4.
+// Peek — menu-bar app: onboarding in the island, lock-screen face unlock, diagnostics window.
 import AppKit
 import SwiftUI
 
@@ -8,14 +7,26 @@ final class AppController: NSObject, NSWindowDelegate {
     let core = PeekCore()
     let island = IslandController()
     private var menu: StatusMenu?
+    private var unlocker: UnlockCoordinator?
     private var onboarding: OnboardingModel?
     private var diagnosticsWindow: NSWindow?
 
     func start() {
         menu = StatusMenu(core: core, onSetup: { [weak self] in self?.showOnboarding() },
                           onDiagnostics: { [weak self] in self?.showDiagnostics() })
-        if core.vault.state == .missing {
+        let unlocker = UnlockCoordinator(core: core, island: island)
+        unlocker.onLock = { [weak self] in self?.onboarding?.cancel() }
+        unlocker.start()
+        self.unlocker = unlocker
+
+        switch core.vault.state {
+        case .missing:
             showOnboarding()
+        case .locked:
+            // Face unlock needs an open session; ask right away instead of failing at the lock screen.
+            Task { try? await core.vault.unlock(reason: "включить разблокировку лицом") }
+        case .unlocked:
+            break
         }
     }
 
