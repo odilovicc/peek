@@ -98,3 +98,14 @@ Spike app: `Spike/` (built with `scripts/bundle.sh Spike PeekSpike dev.peek.spik
 | Stable signing without Xcode | ✅ self-signed "Peek Dev" identity; DR = `certificate leaf = H"…"`, TCC grants survive rebuilds |
 
 Also known from diagnostics: Vision's ANE path fails on this Mac → CPU fallback is mandatory.
+
+## Milestone 2 results (2026-11-28) — passed
+
+Debug window over the core (`scripts/build-peek.sh`, tests `scripts/test.sh`, 13 passing).
+
+- Vision on CPU after ANE failure: detection 104–139 ms, ArcFace 6 ms, ~9 analyses/s.
+- Live frame: width 21–26%, quality 0.46–0.48, 5-point alignment.
+- 6 enrolled samples → own-face similarity: centroid 0.914, best sample 0.907 (threshold 0.66).
+- Vault: created with Touch ID, password + samples stored, session survives until expiry.
+- Lesson: hardened runtime needs `com.apple.security.device.camera`, otherwise TCC denies silently.
+- Not yet measured: impostor / photo similarity → do in milestone 5 (liveness).
