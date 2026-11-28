@@ -109,3 +109,12 @@ Debug window over the core (`scripts/build-peek.sh`, tests `scripts/test.sh`, 13
 - Vault: created with Touch ID, password + samples stored, session survives until expiry.
 - Lesson: hardened runtime needs `com.apple.security.device.camera`, otherwise TCC denies silently.
 - Not yet measured: impostor / photo similarity → do in milestone 5 (liveness).
+
+## Milestones 3–6 status (2026-11-29)
+
+- M3 onboarding in the dark island — passed (user: "дизайн шикарный").
+- M4 lock-screen unlock — passed. Wake auto-scans; manual lock arms (hover/click scans).
+- M5 liveness — implemented (Glance cues, Heavy default, Light/Off in menu); awaiting user test.
+- M6 system prompts — implemented (AX focus on SecurityAgent/coreautha secure field); awaiting user test.
+- Proposed next: Telegram alert with photo on a clear stranger (similarity < 0.40 for 2 s) and a
+  "touch any key at the lock screen → scan" trigger via HID idle time.
