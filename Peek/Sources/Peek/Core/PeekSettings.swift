@@ -8,8 +8,8 @@ enum LivenessSetting: String, CaseIterable {
     var title: String {
         switch self {
         case .off: return "Выключена"
-        case .light: return "Light — отсекает фото на экране и телефон"
-        case .heavy: return "Heavy — ещё и требует признак живого лица"
+        case .light: return "Light — только явные признаки экрана (слабая защита)"
+        case .heavy: return "Heavy — ещё и поворот головы (3D)"
         }
     }
 
@@ -25,7 +25,7 @@ enum LivenessSetting: String, CaseIterable {
 enum PeekSettings {
     private static let defaults = UserDefaults.standard
 
-    /// Heavy by default: Light alone does not stop a printed photo.
+    /// Heavy by default: Light alone does not stop a photo.
     static var liveness: LivenessSetting {
         get { defaults.string(forKey: "Peek.liveness").flatMap(LivenessSetting.init) ?? .heavy }
         set { defaults.set(newValue.rawValue, forKey: "Peek.liveness") }

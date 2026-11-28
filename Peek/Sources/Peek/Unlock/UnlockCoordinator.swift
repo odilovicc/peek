@@ -50,6 +50,14 @@ final class UnlockCoordinator {
     private var loggedLiveness = false
     private var loggedWaiting = false
     private var scanStartedAt = Date()
+    private var bestDepth: LivenessScoring.PoseDepthDetail?
+    private var maxDeviceOverlap: CGFloat = 0
+    private var maxGlare: Float = 0
+
+    /// Cues that may CONFIRM a live face in Heavy. Blink is excluded: on 2026-11-29 a phone photo
+    /// passed via a false blink (landmark jitter). The 3D head-turn cue is geometric — a flat
+    /// picture keeps the nose fixed relative to the eyes however it is tilted.
+    static let heavyCues: Set<LivenessCue> = [.glossGlare, .deviceDetected, .depthPose]
 
     init(core: PeekCore, island: IslandController) {
         self.core = core
@@ -181,9 +189,13 @@ final class UnlockCoordinator {
         guard readinessProblem == nil else { return }
         if context == .lockScreen, !LockMonitor.isScreenLocked() { return }
         decider = UnlockDecider()
-        liveness = LivenessAnalyzer()
+        liveness = LivenessAnalyzer(windowDuration: 3)
         let mode = PeekSettings.liveness.mode
         liveness.modeProvider = { mode ?? .light }
+        liveness.enabledCuesProvider = { Self.heavyCues }
+        bestDepth = nil
+        maxDeviceOverlap = 0
+        maxGlare = 0
         livenessConfirmed = mode == nil
         waitingForLiveness = false
         bestSimilarity = nil
@@ -198,7 +210,7 @@ final class UnlockCoordinator {
         timeoutTask?.cancel()
         timeoutTask = Task { [weak self] in
             // Backstop: no frames at all, or a match that never got liveness confirmation.
-            try? await Task.sleep(for: .seconds(UnlockDecider.Config().timeout + 1))
+            try? await Task.sleep(for: .seconds(UnlockDecider.Config().timeout + 4))
             guard let self, !Task.isCancelled, case .scanning = self.phase else { return }
             self.fail(self.waitingForLiveness ? "Не похоже на живое лицо" : "Лицо не найдено")
         }
@@ -209,7 +221,9 @@ final class UnlockCoordinator {
 
         // Liveness is fed every frame with a face, matched or not — an independent gate.
         if !livenessConfirmed, let frame = analysis.liveness {
-            switch liveness.observe(frame).decision {
+            let decision = liveness.observe(frame).decision
+            recordLivenessStats(frame)
+            switch decision {
             case .denied(let cue):
                 EventLog.log("liveness", "DENIED by \(cue.title)")
                 return fail("Похоже на фото или экран")
@@ -237,7 +251,7 @@ final class UnlockCoordinator {
                 EventLog.log("match", "face matched, waiting for liveness confirmation")
             }
             waitingForLiveness = true
-            setHint("Моргни")
+            setHint(Self.livenessHint)
         case .notRecognized:
             EventLog.log("match", String(format: "NOT RECOGNIZED · best centroid %.3f", bestSimilarity ?? 0))
             fail("Не узнал")
@@ -248,7 +262,7 @@ final class UnlockCoordinator {
             switch analysis.issue {
             case .tooFar?: setHint("Подвинься ближе")
             case .visionError?, .embedError?: setHint(analysis.issue!.message)
-            default: setHint(waitingForLiveness ? "Моргни" : "Смотрю…")
+            default: setHint(waitingForLiveness ? Self.livenessHint : "Смотрю…")
             }
         }
     }
@@ -258,6 +272,7 @@ final class UnlockCoordinator {
     }
 
     private func succeed() {
+        logLivenessSummary(outcome: "success")
         stopStream()
         show(.success)
         guard let password = core.vault.contents?.password else { return fail("Пароль не сохранён") }
@@ -288,6 +303,7 @@ final class UnlockCoordinator {
 
     private func fail(_ message: String) {
         EventLog.log("scan", "failed: \(message) · \(elapsed)")
+        logLivenessSummary(outcome: "failure")
         stopStream()
         failureCount += 1
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
@@ -304,6 +320,30 @@ final class UnlockCoordinator {
         stopStream()
         hide()
         context = .lockScreen
+    }
+
+    static let livenessHint = "Поверни голову влево-вправо"
+
+    private func recordLivenessStats(_ frame: LivenessFrame) {
+        maxDeviceOverlap = max(maxDeviceOverlap, frame.deviceOverlapFraction ?? 0)
+        maxGlare = max(maxGlare, LivenessCues.glossGlare(frame).level)
+        if let d = LivenessScoring.poseDepthDetail(liveness.frames),
+           d.pairs >= 6, d.yawRangeDegrees >= (bestDepth?.yawRangeDegrees ?? 0) {
+            bestDepth = d
+        }
+    }
+
+    /// Raw liveness numbers for tuning thresholds on real attempts (own face vs. photo).
+    private func logLivenessSummary(outcome: String) {
+        guard PeekSettings.liveness != .off else { return }
+        let snapshot = liveness.lastSnapshot
+        let depth = bestDepth.map {
+            String(format: "yaw range %.1f° · r %+.2f · slope %+.3f · n %d", $0.yawRangeDegrees, $0.correlation, $0.slope, $0.pairs)
+        } ?? "no usable head turn"
+        EventLog.log("liveness", String(
+            format: "summary (%@) · frames %d · depth: %@ · blink(ignored): %@ · device overlap max %.2f · glare max %.3f · decision %@",
+            outcome, snapshot.frameCount, depth, snapshot.state(for: .blink).hasFired ? "yes" : "no",
+            maxDeviceOverlap, maxGlare, String(describing: snapshot.decision)))
     }
 
     // MARK: Logging helpers

@@ -58,30 +58,47 @@ struct LivenessFrame {
 enum LivenessScoring {
     // MARK: - Depth/pose consistency (confirm cue)
 
-    /// Correlates nose-offset-from-eye-midline against tan(yaw): tracks yaw on a real face,
-    /// stays constant on a flat presentation. Abstains at small yaw ranges where the
-    /// predicted displacement is below Vision's landmark noise floor.
-    static func poseDepthConsistency(_ window: [LivenessFrame]) -> CueReading {
+    /// Measured head-turn geometry over a window — logged for tuning and used by the cue below.
+    struct PoseDepthDetail: Equatable {
+        let pairs: Int
+        let yawRangeDegrees: Double
+        /// Pearson r between nose offset and tan(yaw).
+        let correlation: Double
+        /// Regression slope d(noseOffset)/d(tan yaw). A real nose sits ~2–3 cm in front of the
+        /// eye plane → |slope| ≈ 0.2–0.4. Any flat picture, however it is tilted, keeps the nose
+        /// fixed relative to the eyes → slope ≈ 0. This is what defeats photos; correlation alone
+        /// can be reached by landmark noise on a handful of points.
+        let slope: Double
+    }
+
+    static func poseDepthDetail(_ window: [LivenessFrame]) -> PoseDepthDetail? {
         let pairs = window.compactMap { frame -> (CGFloat, CGFloat)? in
             guard let offset = frame.noseOffsetRatio, let yaw = frame.yaw, frame.hasReliableLandmarks else { return nil }
             return (offset, CGFloat(tan(yaw)))
         }
-        guard pairs.count >= 4 else { return .none }
-
+        guard pairs.count >= 2, let r = pearsonCorrelation(pairs.map(\.0), pairs.map(\.1)) else { return nil }
         let yaws = pairs.map(\.1)
-        guard let minYaw = yaws.min(), let maxYaw = yaws.max() else { return .none }
-        let yawRange = abs(atan(maxYaw) - atan(minYaw))
-        // Below ~12 degrees the predicted displacement is sub-pixel — matches
-        // `GeometryTuning.minYawRangeDegrees`, which gates on the same underlying limit.
-        let minMeasurableRange: CGFloat = 12 * .pi / 180
-        guard yawRange > minMeasurableRange else { return .none }
+        let range = abs(atan(yaws.max()!) - atan(yaws.min()!)) * 180 / .pi
+        let xs = pairs.map(\.1), ys = pairs.map(\.0)
+        let n = CGFloat(xs.count)
+        let mx = xs.reduce(0, +) / n, my = ys.reduce(0, +) / n
+        let varX = xs.reduce(0) { $0 + ($1 - mx) * ($1 - mx) }
+        let cov = zip(xs, ys).reduce(0) { $0 + ($1.0 - mx) * ($1.1 - my) }
+        let slope = varX > 0 ? cov / varX : 0
+        return PoseDepthDetail(pairs: pairs.count, yawRangeDegrees: Double(range),
+                               correlation: Double(r), slope: Double(slope))
+    }
 
-        guard let correlation = pearsonCorrelation(pairs.map(\.0), pairs.map(\.1)) else { return .none }
-        let level = Float(clamp((correlation + 1) / 2, 0, 1))
-        // Confidence ramps in over the next ~15 degrees past the minimum —
-        // more rotation observed, more trustworthy the correlation is.
-        let confidence = Float(clamp((yawRange - minMeasurableRange) / (15 * .pi / 180), 0, 1))
-        return CueReading(level: level, confidence: confidence)
+    /// Peek-hardened version of Glance's cue: needs ≥ 6 frames, ≥ 12° of head turn, strong
+    /// correlation AND a physically plausible slope. Fires level 1 only when all hold.
+    static let minimumDepthSlope = 0.12
+    static let minimumDepthCorrelation = 0.6
+
+    static func poseDepthConsistency(_ window: [LivenessFrame]) -> CueReading {
+        guard let d = poseDepthDetail(window), d.pairs >= 6, d.yawRangeDegrees > 12 else { return .none }
+        let confidence = Float(clamp((d.yawRangeDegrees - 12) / 15, 0.2, 1))
+        let live = abs(d.correlation) >= minimumDepthCorrelation && abs(d.slope) >= minimumDepthSlope
+        return CueReading(level: live ? 1 : 0, confidence: confidence)
     }
 
     private static func pearsonCorrelation(_ xs: [CGFloat], _ ys: [CGFloat]) -> CGFloat? {

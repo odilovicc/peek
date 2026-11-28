@@ -13,7 +13,7 @@ final class LivenessAnalyzer {
     /// path leaves this at "all enabled."
     var enabledCuesProvider: () -> Set<LivenessCue> = { Set(LivenessCue.allCases) }
 
-    private var frames: [LivenessFrame] = []
+    private(set) var frames: [LivenessFrame] = []
     private var evaluator = LivenessEvaluator()
     private(set) var lastSnapshot = LivenessSnapshot.empty
     /// Kept for Face Lab's diagnostics panel (excess ratio, coherence, pair
