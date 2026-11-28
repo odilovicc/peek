@@ -16,8 +16,8 @@ enum EventLog {
         return f
     }()
 
-    /// Unit tests exercise the vault too — keep them out of the real journal.
-    private static let enabled = !ProcessInfo.processInfo.processName.contains("PackageTests")
+    /// Only the real app writes — unit tests exercise the vault too and must not pollute the journal.
+    private static let enabled = Bundle.main.bundleIdentifier == "dev.peek.app"
 
     static func log(_ category: String, _ message: String) {
         guard enabled else { return }
