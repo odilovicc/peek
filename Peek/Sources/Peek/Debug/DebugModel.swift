@@ -1,4 +1,4 @@
-// Drives the milestone-2 debug window: camera → analyzer → matcher, plus vault controls.
+// Diagnostics window: live analysis from the shared FaceStream, match against the vault, vault controls.
 
 import AppKit
 import Foundation
@@ -7,66 +7,43 @@ import Observation
 @MainActor
 @Observable
 final class DebugModel {
-    let camera = CameraManager()
-    let vault = Vault()
-
-    private(set) var analyzer: FaceAnalyzer?
-    private(set) var modelError: String?
-    private(set) var latest = FrameAnalysis()
+    let core: PeekCore
     private(set) var match: FaceMatch?
-    private(set) var analysesPerSecond = 0
     private(set) var message: String?
     var threshold: Float = FaceMatcher.defaultThreshold
+    private var streamID: UUID?
 
-    private var busy = false
-    private var countThisSecond = 0
-    private var secondStartedAt = Date()
+    init(core: PeekCore) { self.core = core }
 
-    init() {
-        do {
-            analyzer = FaceAnalyzer(embedder: try ArcFaceEmbedder())
-        } catch {
-            modelError = error.localizedDescription
-        }
-        camera.onFrame = { [weak self] frame in self?.handle(frame) }
-    }
+    var camera: CameraManager { core.camera }
+    var vault: Vault { core.vault }
+    var latest: FrameAnalysis { core.faces.latest }
+    var analysesPerSecond: Int { core.faces.analysesPerSecond }
+    var modelError: String? { core.modelError }
+    var isStreaming: Bool { streamID != nil }
 
     var identityCount: Int { vault.contents?.identities.count ?? 0 }
     var sampleCount: Int { vault.contents?.identities.reduce(0) { $0 + $1.samples.count } ?? 0 }
     var hasPassword: Bool { vault.contents?.password?.isEmpty == false }
 
-    func startCamera() { Task { await camera.start() } }
-    func stopCamera() { camera.stop() }
+    func startCamera() {
+        guard streamID == nil else { return }
+        streamID = core.faces.subscribe { [weak self] _ in self?.updateMatch() }
+    }
 
-    private func handle(_ frame: CameraFrame) {
-        guard !busy, let analyzer else { return }
-        busy = true
-        let image = frame.image
-        Task {
-            let result = await Task.detached(priority: .userInitiated) { analyzer.analyze(image) }.value
-            self.latest = result
-            self.updateMatch()
-            self.tickRate()
-            self.busy = false
-        }
+    func stopCamera() {
+        core.faces.unsubscribe(streamID)
+        streamID = nil
+        match = nil
     }
 
     private func updateMatch() {
-        guard let embedding = latest.embedding, let identities = vault.contents?.identities, let analyzer else {
+        guard let embedding = latest.embedding, let identities = vault.contents?.identities,
+              let model = core.modelIdentifier else {
             match = nil
             return
         }
-        match = FaceMatcher.bestMatch(for: embedding, in: identities,
-                                      modelIdentifier: analyzer.embedder.modelIdentifier, threshold: threshold)
-    }
-
-    private func tickRate() {
-        countThisSecond += 1
-        if Date().timeIntervalSince(secondStartedAt) >= 1 {
-            analysesPerSecond = countThisSecond
-            countThisSecond = 0
-            secondStartedAt = Date()
-        }
+        match = FaceMatcher.bestMatch(for: embedding, in: identities, modelIdentifier: model, threshold: threshold)
     }
 
     // MARK: Vault actions
@@ -90,10 +67,9 @@ final class DebugModel {
         }
     }
 
-    /// Adds the current frame's embedding as a sample of the single debug identity.
     func captureSample() {
         run {
-            guard let embedding = self.latest.embedding, let analyzer = self.analyzer else {
+            guard let embedding = self.latest.embedding, let model = self.core.modelIdentifier else {
                 throw VaultError.corrupted(self.latest.issue?.message ?? "в кадре нет пригодного лица")
             }
             let sample = FaceSample(embedding: embedding, pose: "debug", quality: self.latest.quality, capturedAt: Date())
@@ -101,8 +77,7 @@ final class DebugModel {
                 if let i = contents.identities.firstIndex(where: { $0.name == "Я" }) {
                     contents.identities[i].samples.append(sample)
                 } else {
-                    contents.identities.append(FaceIdentity(name: "Я", samples: [sample],
-                                                            modelIdentifier: analyzer.embedder.modelIdentifier))
+                    contents.identities.append(FaceIdentity(name: "Я", samples: [sample], modelIdentifier: model))
                 }
             }
             self.message = "Сэмпл добавлен (всего \(self.sampleCount))"

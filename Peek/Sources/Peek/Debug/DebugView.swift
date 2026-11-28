@@ -16,8 +16,8 @@ struct DebugView: View {
                     alignedThumb
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Button(model.camera.isRunning ? "Стоп камера" : "Старт камера") {
-                                model.camera.isRunning ? model.stopCamera() : model.startCamera()
+                            Button(model.isStreaming ? "Стоп камера" : "Старт камера") {
+                                model.isStreaming ? model.stopCamera() : model.startCamera()
                             }
                             Text("\(model.analysesPerSecond) кадр/с").foregroundStyle(.secondary)
                         }
@@ -40,6 +40,7 @@ struct DebugView: View {
         .padding(16)
         .font(.system(.body, design: .rounded))
         .onAppear { model.startCamera() }
+        .onDisappear { model.stopCamera() }
     }
 
     private var issueBanner: some View {
