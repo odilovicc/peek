@@ -91,7 +91,8 @@ enum LivenessScoring {
 
     /// Peek-hardened version of Glance's cue: needs ≥ 6 frames, ≥ 12° of head turn, strong
     /// correlation AND a physically plausible slope. Fires level 1 only when all hold.
-    static let minimumDepthSlope = 0.12
+    /// Journal 2026-11-29: photos 0.075–0.098, owner 0.26–0.61.
+    static let minimumDepthSlope = 0.18
     static let minimumDepthCorrelation = 0.6
 
     static func poseDepthConsistency(_ window: [LivenessFrame]) -> CueReading {

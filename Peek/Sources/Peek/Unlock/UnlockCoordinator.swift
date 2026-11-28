@@ -54,10 +54,12 @@ final class UnlockCoordinator {
     private var maxDeviceOverlap: CGFloat = 0
     private var maxGlare: Float = 0
 
-    /// Cues that may CONFIRM a live face in Heavy. Blink is excluded: on 2026-11-29 a phone photo
-    /// passed via a false blink (landmark jitter). The 3D head-turn cue is geometric — a flat
-    /// picture keeps the nose fixed relative to the eyes however it is tilted.
-    static let heavyCues: Set<LivenessCue> = [.glossGlare, .deviceDetected, .depthPose]
+    /// Liveness cues in use (tuned on 2026-11-29 journal data):
+    /// • blink excluded — a phone photo passed via a false blink (landmark jitter);
+    /// • glare excluded — fired on the owner's glasses (0.07–0.12) but not on photos (≤ 0.05);
+    /// • device bezel kept — 0.89–1.00 on photos, ≤ 0.24 single frames on the owner;
+    /// • depth-pose is the proof of life — a flat picture keeps the nose fixed relative to the eyes.
+    static let heavyCues: Set<LivenessCue> = [.deviceDetected, .depthPose]
 
     init(core: PeekCore, island: IslandController) {
         self.core = core
@@ -212,7 +214,7 @@ final class UnlockCoordinator {
             // Backstop: no frames at all, or a match that never got liveness confirmation.
             try? await Task.sleep(for: .seconds(UnlockDecider.Config().timeout + 4))
             guard let self, !Task.isCancelled, case .scanning = self.phase else { return }
-            self.fail(self.waitingForLiveness ? "Не похоже на живое лицо" : "Лицо не найдено")
+            self.fail(self.waitingForLiveness ? "Поверни голову чуть сильнее" : "Лицо не найдено")
         }
     }
 
@@ -256,8 +258,8 @@ final class UnlockCoordinator {
             EventLog.log("match", String(format: "NOT RECOGNIZED · best centroid %.3f", bestSimilarity ?? 0))
             fail("Не узнал")
         case .timedOut:
-            EventLog.log("match", "timed out · last issue: \(analysis.issue?.message ?? "none")")
-            fail("Лицо не найдено")
+            EventLog.log("match", "timed out · last issue: \(analysis.issue?.message ?? "none") · waiting for liveness: \(waitingForLiveness)")
+            fail(waitingForLiveness ? "Поверни голову чуть сильнее" : "Лицо не найдено")
         case .pending:
             switch analysis.issue {
             case .tooFar?: setHint("Подвинься ближе")
