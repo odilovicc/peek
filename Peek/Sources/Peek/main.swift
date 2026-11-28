@@ -63,6 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.controller = controller
         }
     }
+
+    /// Opening Peek again while it runs (Finder, Spotlight, `open`) shows setup — the menu-bar
+    /// icon can be hidden behind the notch when the menu bar is crowded.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated { controller?.showOnboarding() }
+        return false
+    }
 }
 
 let app = NSApplication.shared
