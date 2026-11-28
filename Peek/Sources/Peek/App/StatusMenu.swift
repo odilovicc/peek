@@ -46,6 +46,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(prompts)
         menu.addItem(.separator())
         menu.addItem(action("Диагностика…", #selector(diagnostics)))
+        menu.addItem(action("Открыть журнал", #selector(openLog)))
         menu.addItem(.separator())
         menu.addItem(action("Выйти из Peek", #selector(quit), key: "q"))
     }
@@ -73,8 +74,13 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func setLiveness(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let setting = LivenessSetting(rawValue: raw) {
             PeekSettings.liveness = setting
+            EventLog.log("settings", "liveness → \(setting.rawValue)")
         }
     }
-    @objc private func togglePrompts() { PeekSettings.unlocksSystemPrompts.toggle() }
+    @objc private func togglePrompts() {
+        PeekSettings.unlocksSystemPrompts.toggle()
+        EventLog.log("settings", "system prompts → \(PeekSettings.unlocksSystemPrompts)")
+    }
+    @objc private func openLog() { NSWorkspace.shared.open(EventLog.url) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

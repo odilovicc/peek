@@ -136,6 +136,7 @@ final class OnboardingModel {
         Task {
             defer { isSaving = false }
             guard await PasswordVerifier.verify(typed) else {
+                EventLog.log("setup", "password verification failed")
                 passwordError = "Неверный пароль"
                 return
             }
@@ -150,6 +151,7 @@ final class OnboardingModel {
                     $0.password = Data(typed.utf8)
                     $0.identities = [identity]
                 }
+                EventLog.log("setup", "enrollment saved: \(session.samples.count) samples, baseline pitch \(String(format: "%+.2f", session.baseline.pitch))")
                 password = ""
                 go(to: .done)
                 try? await Task.sleep(for: .seconds(1.8))

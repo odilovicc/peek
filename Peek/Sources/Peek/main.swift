@@ -12,6 +12,7 @@ final class AppController: NSObject, NSWindowDelegate {
     private var diagnosticsWindow: NSWindow?
 
     func start() {
+        EventLog.log("app", "started · vault: \(core.vault.state) · liveness: \(PeekSettings.liveness.rawValue) · prompts: \(PeekSettings.unlocksSystemPrompts)")
         menu = StatusMenu(core: core, onSetup: { [weak self] in self?.showOnboarding() },
                           onDiagnostics: { [weak self] in self?.showDiagnostics() })
         let unlocker = UnlockCoordinator(core: core, island: island)

@@ -45,6 +45,11 @@ final class UnlockCoordinator {
     private var liveness = LivenessAnalyzer()
     private var livenessConfirmed = false
     private var waitingForLiveness = false
+    /// Logging only: best similarity seen this scan, liveness verdict, scan start.
+    private var bestSimilarity: Float?
+    private var loggedLiveness = false
+    private var loggedWaiting = false
+    private var scanStartedAt = Date()
 
     init(core: PeekCore, island: IslandController) {
         self.core = core
@@ -62,6 +67,7 @@ final class UnlockCoordinator {
     // MARK: Lock screen events
 
     private func handle(_ event: LockMonitor.Event) {
+        EventLog.log("lock", "event: \(event)\(monitor.isSleeping ? " (sleeping)" : "")")
         switch event {
         case .locked:
             onLock?()
@@ -88,10 +94,14 @@ final class UnlockCoordinator {
         if case .scanning = phase { return }
         if phase == .success { return }
         if let problem = readinessProblem {
+            EventLog.log("lock", "not ready: \(problem)")
             show(.notice(problem))
             return
         }
-        if autoScan { beginScan() } else if phase == .hidden { show(.armed) }
+        if autoScan { beginScan() } else if phase == .hidden {
+            EventLog.log("lock", "armed (manual lock) — hover/click the island to scan")
+            show(.armed)
+        }
     }
 
     private func didUnlock() {
@@ -112,15 +122,20 @@ final class UnlockCoordinator {
     // MARK: System prompt events
 
     private func promptAppeared(_ prompt: SystemPrompt) {
+        EventLog.log("prompt", "password field focused in \(prompt.processName) (pid \(prompt.pid))")
         guard !LockMonitor.isScreenLocked() else { return }
         if case .scanning = phase, case .prompt = context { return }
         context = .prompt(prompt)
         // A closed session isn't worth a notice here — the user can just type or use Touch ID.
-        guard readinessProblem == nil else { return }
+        if let problem = readinessProblem {
+            EventLog.log("prompt", "skipped: \(problem)")
+            return
+        }
         beginScan()
     }
 
     private func promptDisappeared() {
+        EventLog.log("prompt", "password field no longer focused (prompt closed or focus moved)")
         guard case .prompt = context else { return }
         let wasSuccess = phase == .success
         stopStream()
@@ -154,6 +169,8 @@ final class UnlockCoordinator {
 
     /// Hover / click on the island.
     func retry() {
+        if case .failure = phase { EventLog.log("scan", "retry via hover/click") }
+        if phase == .armed { EventLog.log("scan", "start via hover/click") }
         switch phase {
         case .armed, .failure: beginScan()
         default: break
@@ -169,6 +186,11 @@ final class UnlockCoordinator {
         liveness.modeProvider = { mode ?? .light }
         livenessConfirmed = mode == nil
         waitingForLiveness = false
+        bestSimilarity = nil
+        loggedLiveness = false
+        loggedWaiting = false
+        scanStartedAt = Date()
+        EventLog.log("scan", "start · context: \(contextName) · liveness: \(PeekSettings.liveness.rawValue)")
         show(.scanning("Смотрю…"))
         if streamID == nil {
             streamID = core.faces.subscribe(withLiveness: mode != nil) { [weak self] analysis in self?.consume(analysis) }
@@ -188,10 +210,12 @@ final class UnlockCoordinator {
         // Liveness is fed every frame with a face, matched or not — an independent gate.
         if !livenessConfirmed, let frame = analysis.liveness {
             switch liveness.observe(frame).decision {
-            case .denied:
+            case .denied(let cue):
+                EventLog.log("liveness", "DENIED by \(cue.title)")
                 return fail("Похоже на фото или экран")
-            case .confirmed:
+            case .confirmed(let cue):
                 livenessConfirmed = true
+                EventLog.log("liveness", "confirmed by \(cue?.title ?? "light mode (no deny cue fired)") after \(elapsed)")
             case .pending:
                 break
             }
@@ -202,15 +226,23 @@ final class UnlockCoordinator {
                 FaceMatcher.bestMatch(for: embedding, in: core.vault.contents?.identities ?? [], modelIdentifier: model)
             }
         }
+        if let m = match { bestSimilarity = max(bestSimilarity ?? -1, m.centroidSimilarity) }
         switch decider.feed(match: match) {
-        case .matched where livenessConfirmed:
+        case .matched(let m) where livenessConfirmed:
+            EventLog.log("match", String(format: "MATCH %@ · centroid %.3f · best sample %.3f · %@", m.name, m.centroidSimilarity, m.maxSampleSimilarity, elapsed))
             succeed()
         case .matched:
+            if !loggedWaiting {
+                loggedWaiting = true
+                EventLog.log("match", "face matched, waiting for liveness confirmation")
+            }
             waitingForLiveness = true
             setHint("Моргни")
         case .notRecognized:
+            EventLog.log("match", String(format: "NOT RECOGNIZED · best centroid %.3f", bestSimilarity ?? 0))
             fail("Не узнал")
         case .timedOut:
+            EventLog.log("match", "timed out · last issue: \(analysis.issue?.message ?? "none")")
             fail("Лицо не найдено")
         case .pending:
             switch analysis.issue {
@@ -232,21 +264,30 @@ final class UnlockCoordinator {
         let context = self.context
         Task {
             // Re-verify right before typing: never type the password anywhere unexpected.
-            guard await Task.detached(operation: { Self.contextIsLive(context) }).value else { return }
+            guard await Task.detached(operation: { Self.contextIsLive(context) }).value else {
+                return EventLog.log("type", "SKIPPED typing: context no longer live (screen unlocked / prompt lost focus)")
+            }
+            EventLog.log("type", "typing password into \(Self.name(of: context))")
             do {
                 try await Task.detached { try KeystrokeInjector.typeAndReturn(password) }.value
             } catch {
+                EventLog.log("type", "typing failed: \(error.localizedDescription)")
                 return fail(error.localizedDescription)
             }
+            let typedAt = Date()
             for _ in 0..<20 {   // up to 4 s for the password to be accepted
                 try? await Task.sleep(for: .milliseconds(200))
-                if !(await Task.detached(operation: { Self.contextIsLive(context) }).value) { return }
+                if !(await Task.detached(operation: { Self.contextIsLive(context) }).value) {
+                    return EventLog.log("type", String(format: "ACCEPTED — %@ gone %.1fs after typing", Self.name(of: context), Date().timeIntervalSince(typedAt)))
+                }
             }
+            EventLog.log("type", "NOT ACCEPTED within 4s — stored password probably wrong")
             fail("Пароль не подошёл — перенастрой Peek")
         }
     }
 
     private func fail(_ message: String) {
+        EventLog.log("scan", "failed: \(message) · \(elapsed)")
         stopStream()
         failureCount += 1
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
@@ -263,6 +304,17 @@ final class UnlockCoordinator {
         stopStream()
         hide()
         context = .lockScreen
+    }
+
+    // MARK: Logging helpers
+
+    private var elapsed: String { String(format: "%.1fs", Date().timeIntervalSince(scanStartedAt)) }
+    private var contextName: String { Self.name(of: context) }
+    private nonisolated static func name(of context: Context) -> String {
+        switch context {
+        case .lockScreen: return "lock screen"
+        case .prompt(let p): return "\(p.processName) prompt"
+        }
     }
 
     // MARK: Island

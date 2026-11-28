@@ -149,6 +149,7 @@ final class Vault {
         )
         try write(file)
         state = .locked
+        EventLog.log("vault", "created")
         try await unlock(reason: reason)
     }
 
@@ -167,10 +168,12 @@ final class Vault {
         }
         let until = Date().addingTimeInterval(sessionDuration)
         state = .unlocked(until: until)
+        EventLog.log("vault", "session opened (Touch ID) until \(until.formatted(date: .omitted, time: .shortened))")
         scheduleExpiry(at: until)
     }
 
     func lock() {
+        if vaultKey != nil { EventLog.log("vault", "session closed") }
         expiryTask?.cancel()
         vaultKey = nil
         contents = nil
