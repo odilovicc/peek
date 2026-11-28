@@ -25,7 +25,7 @@ enum FaceIssue: Equatable, Sendable {
     }
 }
 
-struct FrameAnalysis: Sendable {
+struct FrameAnalysis: @unchecked Sendable {
     var faceCount = 0
     var face: DetectedFace?
     var widthFraction: Float?
@@ -38,6 +38,8 @@ struct FrameAnalysis: Sendable {
     var detectMs = 0.0
     var embedMs = 0.0
     var issue: FaceIssue?
+    /// Liveness measurements for this frame — only filled for subscribers that asked for them.
+    var liveness: LivenessFrame?
 
     /// True when the frame produced a trustworthy embedding.
     var isUsable: Bool { issue == nil && embedding != nil }

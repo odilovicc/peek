@@ -177,7 +177,7 @@ final class CameraManager: NSObject {
 
     /// Renders a native-resolution crop of `imageRect` from `frame.source`, for spoof-cue extraction which
     /// needs pixel detail (screen texture, moiré, gloss) the downscaled working frame throws away.
-    static func renderCrop(from frame: CameraFrame, imageRect: CGRect, maxEdge: CGFloat = 448) -> CGImage? {
+    nonisolated static func renderCrop(from frame: CameraFrame, imageRect: CGRect, maxEdge: CGFloat = 448) -> CGImage? {
         let workingWidth = CGFloat(frame.image.width)
         let workingHeight = CGFloat(frame.image.height)
         guard workingWidth > 0, workingHeight > 0 else { return nil }
@@ -211,7 +211,7 @@ final class CameraManager: NSObject {
 
     /// `CIContext` is expensive to create and safe to reuse concurrently. Explicitly `nonisolated` since a `static let`
     /// on this `@MainActor` class would otherwise be main-actor-isolated, which the `renderCrop` can't touch.
-    private static let cropRenderContext = CIContext()
+    private nonisolated static let cropRenderContext = CIContext()
 
     /// Sample-buffer callbacks arrive on `sessionQueue`, off the main actor; this delegate converts there, then hops back.
     private final class FramePublisher: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {

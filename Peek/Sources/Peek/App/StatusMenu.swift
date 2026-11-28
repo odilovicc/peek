@@ -30,6 +30,21 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(action(core.vault.state == .missing ? "Настроить Peek…" : "Перенастроить лицо и пароль…", #selector(setup)))
+        menu.addItem(.separator())
+        let livenessItem = NSMenuItem(title: "Проверка живого лица", action: nil, keyEquivalent: "")
+        let livenessMenu = NSMenu()
+        for setting in LivenessSetting.allCases {
+            let item = action(setting.title, #selector(setLiveness(_:)))
+            item.representedObject = setting.rawValue
+            item.state = PeekSettings.liveness == setting ? .on : .off
+            livenessMenu.addItem(item)
+        }
+        livenessItem.submenu = livenessMenu
+        menu.addItem(livenessItem)
+        let prompts = action("Заполнять системные окна пароля", #selector(togglePrompts))
+        prompts.state = PeekSettings.unlocksSystemPrompts ? .on : .off
+        menu.addItem(prompts)
+        menu.addItem(.separator())
         menu.addItem(action("Диагностика…", #selector(diagnostics)))
         menu.addItem(.separator())
         menu.addItem(action("Выйти из Peek", #selector(quit), key: "q"))
@@ -55,5 +70,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func unlock() { Task { try? await core.vault.unlock() } }
     @objc private func setup() { onSetup() }
     @objc private func diagnostics() { onDiagnostics() }
+    @objc private func setLiveness(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let setting = LivenessSetting(rawValue: raw) {
+            PeekSettings.liveness = setting
+        }
+    }
+    @objc private func togglePrompts() { PeekSettings.unlocksSystemPrompts.toggle() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

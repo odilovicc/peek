@@ -1,0 +1,16 @@
+// Adapted from Glance (MIT) — https://github.com/jonnyoo/glance — GlareCue.swift
+
+import CoreGraphics
+
+struct GlareSample: Equatable {
+    /// Native pixel width of the measured crop; `renderCrop` only ever downsamples, so this
+    /// is an honest detail measure — the cue confidence-weights down as it shrinks.
+    let cropPixelWidth: CGFloat
+
+    /// Fraction of crop pixels that are near-saturated and low-chroma — direct specular reflection.
+    let specularFraction: Float
+
+    /// How concentrated the specular pixels are into one region (densest 8x8 grid cell's
+    /// share) vs. scattered — distinguishes glass glare from a shiny forehead.
+    let specularClusterRatio: Float
+}

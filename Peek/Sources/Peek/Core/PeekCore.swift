@@ -43,6 +43,7 @@ final class FaceStream {
     private let camera: CameraManager
     private let analyzer: FaceAnalyzer?
     private var listeners: [UUID: (FrameAnalysis) -> Void] = [:]
+    private var livenessListeners: Set<UUID> = []
     private var busy = false
     private var countThisSecond = 0
     private var secondStartedAt = Date()
@@ -54,9 +55,11 @@ final class FaceStream {
     }
 
     /// Starts the camera on the first subscriber.
-    func subscribe(_ handler: @escaping (FrameAnalysis) -> Void) -> UUID {
+    /// - withLiveness: also extract liveness features (device bezel, glare, landmarks) — costs extra CPU per frame.
+    func subscribe(withLiveness: Bool = false, _ handler: @escaping (FrameAnalysis) -> Void) -> UUID {
         let id = UUID()
         listeners[id] = handler
+        if withLiveness { livenessListeners.insert(id) }
         if !isRunning {
             isRunning = true
             Task { await camera.start() }
@@ -67,6 +70,7 @@ final class FaceStream {
     /// Stops the camera after the last subscriber leaves.
     func unsubscribe(_ id: UUID?) {
         guard let id, listeners.removeValue(forKey: id) != nil else { return }
+        livenessListeners.remove(id)
         if listeners.isEmpty {
             isRunning = false
             camera.stop()
@@ -77,9 +81,17 @@ final class FaceStream {
     private func handle(_ frame: CameraFrame) {
         guard !busy, isRunning, let analyzer else { return }
         busy = true
-        let image = frame.image
+        let wantsLiveness = !livenessListeners.isEmpty
         Task {
-            let result = await Task.detached(priority: .userInitiated) { analyzer.analyze(image) }.value
+            let result = await Task.detached(priority: .userInitiated) { () -> FrameAnalysis in
+                var result = analyzer.analyze(frame.image)
+                if wantsLiveness, let face = result.face {
+                    let crop = CameraManager.renderCrop(from: frame, imageRect: face.boundingBox)
+                    result.liveness = LivenessFeatureExtractor.extract(
+                        face: face, alignmentTier: result.alignmentTier, frame: frame.image, faceCrop: crop)
+                }
+                return result
+            }.value
             busy = false
             guard isRunning else { return }
             latest = result

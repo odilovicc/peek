@@ -1,8 +1,10 @@
-// Lock-screen face unlock.
+// Face unlock for two contexts:
+//  • lock screen — waking the display auto-scans; a manual lock (⌃⌘Q) only arms the island
+//    (otherwise Peek would reopen the Mac you just locked); hover/click scans.
+//  • system password prompt — SecurityAgent / coreautha secure field focused → scan right away.
 //
-// Triggers: waking the display while locked (lid open, key press, screensaver end) auto-scans.
-// A manual lock (⌃⌘Q) only arms the island — otherwise Peek would unlock the Mac you just locked
-// while still sitting in front of it. Hovering/clicking the island starts a scan.
+// A scan succeeds only when the face matches AND liveness (if enabled) has confirmed. Right before
+// typing, the context is re-verified (screen really locked / that prompt's secure field still focused).
 
 import AppKit
 import Foundation
@@ -20,7 +22,13 @@ final class UnlockCoordinator {
         case notice(String)
     }
 
+    enum Context: Equatable {
+        case lockScreen
+        case prompt(SystemPrompt)
+    }
+
     private(set) var phase: Phase = .hidden
+    private(set) var context: Context = .lockScreen
     /// Bumped on every failure so the view can replay its shake.
     private(set) var failureCount = 0
 
@@ -30,9 +38,13 @@ final class UnlockCoordinator {
     private let core: PeekCore
     private let island: IslandController
     private let monitor = LockMonitor()
+    private let prompts = SystemPromptWatcher()
     private var streamID: UUID?
     private var timeoutTask: Task<Void, Never>?
     private var decider = UnlockDecider()
+    private var liveness = LivenessAnalyzer()
+    private var livenessConfirmed = false
+    private var waitingForLiveness = false
 
     init(core: PeekCore, island: IslandController) {
         self.core = core
@@ -42,17 +54,21 @@ final class UnlockCoordinator {
     func start() {
         monitor.onEvent = { [weak self] event in self?.handle(event) }
         monitor.start()
+        prompts.onAppear = { [weak self] prompt in self?.promptAppeared(prompt) }
+        prompts.onDisappear = { [weak self] in self?.promptDisappeared() }
+        prompts.start()
     }
 
-    // MARK: Events
+    // MARK: Lock screen events
 
     private func handle(_ event: LockMonitor.Event) {
         switch event {
         case .locked:
             onLock?()
-            settleThen { $0.evaluate(autoScan: false) }
+            if case .prompt = context { reset() }
+            settleThen { $0.evaluateLock(autoScan: false) }
         case .wake:
-            settleThen { $0.evaluate(autoScan: true) }
+            settleThen { $0.evaluateLock(autoScan: true) }
         case .unlocked:
             didUnlock()
         }
@@ -66,17 +82,56 @@ final class UnlockCoordinator {
         }
     }
 
-    private func evaluate(autoScan: Bool) {
+    private func evaluateLock(autoScan: Bool) {
         guard LockMonitor.isScreenLocked(), !monitor.isSleeping else { return }
+        context = .lockScreen
         if case .scanning = phase { return }
         if phase == .success { return }
-
         if let problem = readinessProblem {
             show(.notice(problem))
             return
         }
         if autoScan { beginScan() } else if phase == .hidden { show(.armed) }
     }
+
+    private func didUnlock() {
+        guard context == .lockScreen else { return }
+        let wasSuccess = phase == .success
+        stopStream()
+        Task {
+            if wasSuccess { try? await Task.sleep(for: .milliseconds(500)) }
+            if context == .lockScreen { hide() }
+        }
+        // Expired session: the user just typed their password anyway — ask for Touch ID now so
+        // the next lock can be face-unlocked.
+        if core.vault.state != .missing, !core.vault.isUnlocked {
+            Task { try? await core.vault.unlock(reason: "включить разблокировку лицом") }
+        }
+    }
+
+    // MARK: System prompt events
+
+    private func promptAppeared(_ prompt: SystemPrompt) {
+        guard !LockMonitor.isScreenLocked() else { return }
+        if case .scanning = phase, case .prompt = context { return }
+        context = .prompt(prompt)
+        // A closed session isn't worth a notice here — the user can just type or use Touch ID.
+        guard readinessProblem == nil else { return }
+        beginScan()
+    }
+
+    private func promptDisappeared() {
+        guard case .prompt = context else { return }
+        let wasSuccess = phase == .success
+        stopStream()
+        Task {
+            if wasSuccess { try? await Task.sleep(for: .milliseconds(500)) }
+            if case .prompt = context { hide() }
+            context = .lockScreen
+        }
+    }
+
+    // MARK: Readiness
 
     private var readinessProblem: String? {
         if core.vault.state == .missing { return "Peek не настроен" }
@@ -85,6 +140,14 @@ final class UnlockCoordinator {
         if Permissions.camera != .granted { return "Нет доступа к камере" }
         if !Permissions.accessibility { return "Нет Универсального доступа" }
         return nil
+    }
+
+    /// Is it still safe to type the password? Checked before scanning and again right before typing.
+    private nonisolated static func contextIsLive(_ context: Context) -> Bool {
+        switch context {
+        case .lockScreen: return LockMonitor.isScreenLocked()
+        case .prompt(let prompt): return SystemPromptProbe.focusedPasswordPrompt() == prompt
+        }
     }
 
     // MARK: Scan
@@ -98,60 +161,86 @@ final class UnlockCoordinator {
     }
 
     private func beginScan() {
-        guard LockMonitor.isScreenLocked(), readinessProblem == nil else { return }
+        guard readinessProblem == nil else { return }
+        if context == .lockScreen, !LockMonitor.isScreenLocked() { return }
         decider = UnlockDecider()
+        liveness = LivenessAnalyzer()
+        let mode = PeekSettings.liveness.mode
+        liveness.modeProvider = { mode ?? .light }
+        livenessConfirmed = mode == nil
+        waitingForLiveness = false
         show(.scanning("Смотрю…"))
         if streamID == nil {
-            streamID = core.faces.subscribe { [weak self] analysis in self?.consume(analysis) }
+            streamID = core.faces.subscribe(withLiveness: mode != nil) { [weak self] analysis in self?.consume(analysis) }
         }
         timeoutTask?.cancel()
         timeoutTask = Task { [weak self] in
-            // Backstop in case no frames arrive at all (camera failure).
+            // Backstop: no frames at all, or a match that never got liveness confirmation.
             try? await Task.sleep(for: .seconds(UnlockDecider.Config().timeout + 1))
             guard let self, !Task.isCancelled, case .scanning = self.phase else { return }
-            self.fail("Лицо не найдено")
+            self.fail(self.waitingForLiveness ? "Не похоже на живое лицо" : "Лицо не найдено")
         }
     }
 
     private func consume(_ analysis: FrameAnalysis) {
         guard case .scanning = phase else { return }
+
+        // Liveness is fed every frame with a face, matched or not — an independent gate.
+        if !livenessConfirmed, let frame = analysis.liveness {
+            switch liveness.observe(frame).decision {
+            case .denied:
+                return fail("Похоже на фото или экран")
+            case .confirmed:
+                livenessConfirmed = true
+            case .pending:
+                break
+            }
+        }
+
         let match = analysis.embedding.flatMap { embedding in
             core.modelIdentifier.flatMap { model in
                 FaceMatcher.bestMatch(for: embedding, in: core.vault.contents?.identities ?? [], modelIdentifier: model)
             }
         }
         switch decider.feed(match: match) {
-        case .matched:
+        case .matched where livenessConfirmed:
             succeed()
+        case .matched:
+            waitingForLiveness = true
+            setHint("Моргни")
         case .notRecognized:
             fail("Не узнал")
         case .timedOut:
             fail("Лицо не найдено")
         case .pending:
-            let hint: String = switch analysis.issue {
-            case .tooFar?: "Подвинься ближе"
-            case .visionError?, .embedError?: analysis.issue!.message
-            default: "Смотрю…"
+            switch analysis.issue {
+            case .tooFar?: setHint("Подвинься ближе")
+            case .visionError?, .embedError?: setHint(analysis.issue!.message)
+            default: setHint(waitingForLiveness ? "Моргни" : "Смотрю…")
             }
-            if phase != .scanning(hint) { phase = .scanning(hint) }
         }
+    }
+
+    private func setHint(_ hint: String) {
+        if phase != .scanning(hint) { phase = .scanning(hint) }
     }
 
     private func succeed() {
         stopStream()
         show(.success)
         guard let password = core.vault.contents?.password else { return fail("Пароль не сохранён") }
+        let context = self.context
         Task {
-            // Re-check the authoritative state: never type the password into an unlocked desktop.
-            guard LockMonitor.isScreenLocked() else { return }
+            // Re-verify right before typing: never type the password anywhere unexpected.
+            guard await Task.detached(operation: { Self.contextIsLive(context) }).value else { return }
             do {
                 try await Task.detached { try KeystrokeInjector.typeAndReturn(password) }.value
             } catch {
                 return fail(error.localizedDescription)
             }
-            for _ in 0..<20 {   // up to 4 s for loginwindow to accept it
+            for _ in 0..<20 {   // up to 4 s for the password to be accepted
                 try? await Task.sleep(for: .milliseconds(200))
-                if !LockMonitor.isScreenLocked() { return }
+                if !(await Task.detached(operation: { Self.contextIsLive(context) }).value) { return }
             }
             fail("Пароль не подошёл — перенастрой Peek")
         }
@@ -170,19 +259,10 @@ final class UnlockCoordinator {
         streamID = nil
     }
 
-    private func didUnlock() {
+    private func reset() {
         stopStream()
-        let wasSuccess = phase == .success
-        Task {
-            if wasSuccess { try? await Task.sleep(for: .milliseconds(500)) }
-            phase = .hidden
-            island.dismiss()
-        }
-        // Expired session: the user just typed their password anyway, ask for Touch ID now so the
-        // next lock can be face-unlocked.
-        if core.vault.state != .missing, !core.vault.isUnlocked {
-            Task { try? await core.vault.unlock(reason: "включить разблокировку лицом") }
-        }
+        hide()
+        context = .lockScreen
     }
 
     // MARK: Island
@@ -192,11 +272,17 @@ final class UnlockCoordinator {
         phase = next
         let size = Self.size(for: next)
         if wasHidden {
-            island.present(LockIslandView(coordinator: self), size: size,
-                           canvas: CGSize(width: 580, height: 240), onLockScreen: true, takesKeyFocus: false)
+            island.present(LockIslandView(coordinator: self), size: size, canvas: CGSize(width: 580, height: 240),
+                           onLockScreen: context == .lockScreen, takesKeyFocus: false)
         } else {
             island.resize(to: size)
         }
+    }
+
+    private func hide() {
+        guard phase != .hidden else { return }
+        phase = .hidden
+        island.dismiss()
     }
 
     static func size(for phase: Phase) -> CGSize {
