@@ -75,9 +75,12 @@ struct DebugView: View {
         let a = model.latest
         let status = VisionCompute.status
         return VStack(alignment: .leading, spacing: 3) {
-            row("Устройство", status.usingCPUFallback ? "CPU (ANE сломан → fallback)" : "по умолчанию (ANE/GPU)")
-            if let err = status.lastError {
-                Text(err).font(.caption2).foregroundStyle(.orange).lineLimit(2).help(err)
+            row("Устройство", status.usingCPUFallback ? "CPU ✓" : "по умолчанию (ANE/GPU)")
+            if status.usingCPUFallback, let err = status.lastError {
+                Text("ⓘ Neural Engine недоступен, работаем на CPU — это нормально")
+                    .font(.caption2).foregroundStyle(.secondary).help(err)
+            } else if let err = status.lastError {
+                Text(err).font(.caption2).foregroundStyle(.red).lineLimit(2).help(err)
             }
             row("Лиц в кадре", "\(a.faceCount)")
             row("Ширина лица", a.widthFraction.map { String(format: "%.0f%%", $0 * 100) } ?? "—")
