@@ -1,0 +1,87 @@
+# Peek — face unlock for macOS (design)
+
+Approved 2026-11-28. Working name: **Peek**.
+
+## Goal
+
+Personal menu-bar app that unlocks the Mac with a face scan from the built-in webcam, with a
+Dynamic-Island-style UI in the notch. Built without Xcode (SwiftPM + `build.sh`).
+Based on selected parts of [Glance](https://github.com/jonnyoo/glance) (MIT, attribution kept).
+
+Scope:
+- **MVP:** lock screen (after sleep / lock / screensaver).
+- **Phase 2:** system password dialogs (SecurityAgent "enter your password to allow this").
+- Out of scope: sudo/PAM, FileVault boot login, in-app Touch ID prompts (impossible).
+
+## Architecture
+
+Single LSUIElement menu-bar process (option A). The user session keeps running while the screen
+is locked, so one process can own camera, recognition, island UI and keystroke injection.
+
+| Module | Responsibility | Source |
+|---|---|---|
+| Camera | AVCaptureSession, frames | Glance |
+| Vision | Face detection, 5-point landmarks, yaw/pitch, quality; **CPU fallback + surfaced errors** | Glance + fix |
+| Recognition | Alignment, ArcFace 512-d embedding, cosine match | Glance |
+| Liveness | Micro-motion, glare, device bezel; Light / Heavy | Glance |
+| Vault | Encrypted password + embeddings | New |
+| Unlocker | Types password via CGEvent (Accessibility) | Glance |
+| Triggers | Lock/wake notifications; later SecurityAgent window watcher | Glance + new |
+| Island | Notch window above lock screen (private SkyLight), SwiftUI animations | Glance, UI rewritten |
+| App | Menu bar, onboarding, settings | New, simplified |
+
+Dropped from Glance: Sparkle, Face Lab, large settings UI, mp4 animations.
+
+## Flows
+
+- **Onboarding (in the island):** permissions (Camera, Accessibility) → 9-pose face scan with a
+  progress ring → Mac password → Touch ID confirm.
+- **Lock screen:** lock/wake → island expands, scans → match + liveness → checkmark, type password.
+  Failure → shake; retry on hover or Space. Notchless Macs get a pill.
+- **System dialog (phase 2):** SecurityAgent window appears → scan → type password into it.
+  On mismatch the dialog is untouched.
+
+## Security & storage
+
+- Secure Enclave P256 key via CryptoKit with `biometryCurrentSet` access control. Key blob stored
+  in `~/Library/Application Support/Peek` — no keychain entitlements required.
+- ECDH-derived symmetric key encrypts (AES-GCM) the password and face embeddings. No images stored.
+- **Session:** Touch ID unwraps the key; kept in memory until a timeout (default 8h). After that the
+  island asks for Touch ID again (not possible from the lock screen — same as Glance).
+- Password change detected (unlock attempt didn't unlock) → prompt to re-enter.
+
+## Build & signing
+
+- SwiftPM executable + `build.sh` assembling `Peek.app` (Info.plist, resources, icon).
+- ArcFace `.mlpackage` compiled once by a script via `MLModel.compileModel` (no Xcode needed).
+- Self-signed "Peek Dev" code-signing certificate so TCC permissions survive rebuilds.
+
+## Error handling
+
+No silent failures. The island always shows the current blocking reason ("No face", "Move closer",
+"Tilt head down", "Vision ANE error → CPU"). `os.Logger` everywhere. Hidden diagnostics mode with
+live values (the `enroll_diag` tool built into the app).
+
+## Testing
+
+- Unit tests for pure logic: pose matching, embedding comparison, Vault crypto, liveness scoring on
+  recorded values.
+- Manual checklist: lock, sleep, screensaver, external display, phone photo (must fail), other face.
+
+## Milestones
+
+1. **Risk spike:** Secure Enclave key in a self-signed build; window above lock screen; typing the
+   password on the lock screen.
+2. Core: camera + recognition + Vault, debug window.
+3. Onboarding in the island.
+4. Lock-screen unlock — MVP.
+5. Liveness Light/Heavy.
+6. Phase 2: system password dialogs.
+
+## Risks
+
+- Lock-screen overlay relies on private SkyLight API; a macOS update may break it (unlock still
+  works, just without UI).
+- SecurityAgent dialogs are fragile; typing may fail for some.
+- If the Secure Enclave key fails without entitlements: free Apple ID signing via Xcode, or plain
+  Keychain storage.
