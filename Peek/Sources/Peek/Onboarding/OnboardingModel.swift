@@ -104,9 +104,9 @@ final class OnboardingModel {
         guard step == .scan, !scanFinished else { return }
         switch session.feed(analysis) {
         case .poseCompleted:
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            PeekSettings.haptic(.levelChange)
         case .completed:
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+            PeekSettings.haptic(.levelChange)
             scanFinished = true
             core.faces.unsubscribe(streamID)
             streamID = nil

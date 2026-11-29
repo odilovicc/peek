@@ -22,6 +22,7 @@ final class PeekCore {
             modelError = error.localizedDescription
         }
         faces = FaceStream(camera: camera, analyzer: analyzer)
+        vault.sessionDuration = TimeInterval(PeekSettings.sessionHours * 3600)
     }
 
     var modelIdentifier: String? { analyzer?.embedder.modelIdentifier }

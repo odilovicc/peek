@@ -114,8 +114,8 @@ final class UnlockCoordinator {
             show(.notice(problem))
             return
         }
-        if autoScan { beginScan() } else if phase == .hidden {
-            EventLog.log("lock", "armed (manual lock) — hover/click the island to scan")
+        if autoScan ? PeekSettings.scansOnWake : PeekSettings.scansOnManualLock { beginScan() } else if phase == .hidden {
+            EventLog.log("lock", "armed — hover/click the island to scan")
             show(.armed)
         }
     }
@@ -197,7 +197,7 @@ final class UnlockCoordinator {
     private func beginScan() {
         guard readinessProblem == nil else { return }
         if context == .lockScreen, !LockMonitor.isScreenLocked() { return }
-        decider = UnlockDecider()
+        decider = UnlockDecider(config: .init(timeout: PeekSettings.scanTimeout))
         liveness = LivenessAnalyzer(windowDuration: 3)
         let mode = PeekSettings.liveness.mode
         liveness.modeProvider = { mode ?? .light }
@@ -219,7 +219,7 @@ final class UnlockCoordinator {
         timeoutTask?.cancel()
         timeoutTask = Task { [weak self] in
             // Backstop: no frames at all, or a match that never got liveness confirmation.
-            try? await Task.sleep(for: .seconds(UnlockDecider.Config().timeout + 4))
+            try? await Task.sleep(for: .seconds(PeekSettings.scanTimeout + 4))
             guard let self, !Task.isCancelled, case .scanning = self.phase else { return }
             self.fail(self.waitingForLiveness ? "Поверни голову чуть сильнее" : "Лицо не найдено")
         }
@@ -246,7 +246,8 @@ final class UnlockCoordinator {
 
         let match = analysis.embedding.flatMap { embedding in
             core.modelIdentifier.flatMap { model in
-                FaceMatcher.bestMatch(for: embedding, in: core.vault.contents?.identities ?? [], modelIdentifier: model)
+                FaceMatcher.bestMatch(for: embedding, in: core.vault.contents?.identities ?? [], modelIdentifier: model,
+                                      threshold: PeekSettings.matchThreshold)
             }
         }
         if let m = match { bestSimilarity = max(bestSimilarity ?? -1, m.centroidSimilarity) }
@@ -315,7 +316,7 @@ final class UnlockCoordinator {
         logLivenessSummary(outcome: "failure")
         stopStream()
         failureCount += 1
-        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        PeekSettings.haptic(.generic)
         show(.failure(message))
     }
 

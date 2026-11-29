@@ -1,0 +1,169 @@
+// Observable state behind the settings window. Writes go straight to PeekSettings / the vault.
+// Anything that WEAKENS protection asks for Touch ID first — biometrics only, no password
+// fallback, because Peek itself can fill password prompts.
+
+import AppKit
+import AVFoundation
+import LocalAuthentication
+import Observation
+
+struct CameraOption: Identifiable, Hashable {
+    let id: String
+    let name: String
+}
+
+@MainActor
+@Observable
+final class SettingsModel {
+    let core: PeekCore
+    var onSetup: () -> Void = {}
+    var onDiagnostics: () -> Void = {}
+
+    private(set) var liveness = PeekSettings.liveness
+    private(set) var threshold = PeekSettings.matchThreshold
+    var scansOnWake = PeekSettings.scansOnWake { didSet { PeekSettings.scansOnWake = scansOnWake; note("scan on wake", scansOnWake) } }
+    var scansOnManualLock = PeekSettings.scansOnManualLock { didSet { PeekSettings.scansOnManualLock = scansOnManualLock; note("scan on manual lock", scansOnManualLock) } }
+    var systemPrompts = PeekSettings.unlocksSystemPrompts { didSet { PeekSettings.unlocksSystemPrompts = systemPrompts; note("system prompts", systemPrompts) } }
+    var haptics = PeekSettings.haptics { didSet { PeekSettings.haptics = haptics } }
+    var scanTimeout = PeekSettings.scanTimeout { didSet { PeekSettings.scanTimeout = scanTimeout } }
+    private(set) var sessionHours = PeekSettings.sessionHours
+    var cameraID = UserDefaults.standard.string(forKey: CameraManager.preferredCameraKey) ?? "" {
+        didSet {
+            if cameraID.isEmpty { UserDefaults.standard.removeObject(forKey: CameraManager.preferredCameraKey) }
+            else { UserDefaults.standard.set(cameraID, forKey: CameraManager.preferredCameraKey) }
+        }
+    }
+    private(set) var cameras: [CameraOption] = []
+    private(set) var loginEnabled = LoginItem.isEnabled
+    private(set) var cameraGranted = false
+    private(set) var accessibilityGranted = false
+    private(set) var journal: [String] = []
+    /// Result line under the current page ("Пароль сохранён", errors…).
+    private(set) var message: String?
+
+    init(core: PeekCore) { self.core = core }
+
+    func refresh() {
+        cameraGranted = Permissions.camera == .granted
+        accessibilityGranted = Permissions.accessibility
+        loginEnabled = LoginItem.isEnabled
+        cameras = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera], mediaType: .video, position: .unspecified
+        ).devices.map { CameraOption(id: $0.uniqueID, name: $0.localizedName) }
+    }
+
+    func clearMessage() { message = nil }
+
+    // MARK: Face / vault
+
+    var identity: FaceIdentity? { core.vault.contents?.identities.first }
+    var hasPassword: Bool { core.vault.contents?.password?.isEmpty == false }
+
+    func openSession() { run { try await self.core.vault.unlock() } }
+    func closeSession() { core.vault.lock() }
+
+    func deleteFace() {
+        run {
+            try await self.requireTouchID("удалить сохранённое лицо")
+            try self.core.vault.update { $0.identities = [] }
+            EventLog.log("setup", "face deleted")
+            self.message = "Лицо удалено"
+        }
+    }
+
+    func resetEverything() {
+        run {
+            try await self.requireTouchID("удалить лицо и пароль из Peek")
+            try self.core.vault.reset()
+            EventLog.log("setup", "vault reset")
+            self.message = "Все данные удалены"
+        }
+    }
+
+    func changePassword(_ password: String) {
+        run {
+            guard !password.isEmpty else { return }
+            guard await PasswordVerifier.verify(password) else {
+                self.message = "❌ Неверный пароль"
+                return
+            }
+            if !self.core.vault.isUnlocked { try await self.core.vault.unlock(reason: "обновить пароль в Peek") }
+            try self.core.vault.update { $0.password = Data(password.utf8) }
+            EventLog.log("setup", "password updated")
+            self.message = "Пароль сохранён"
+        }
+    }
+
+    // MARK: Security
+
+    func setLiveness(_ next: LivenessSetting) {
+        guard next != liveness else { return }
+        run {
+            if next.strength < self.liveness.strength { try await self.requireTouchID("ослабить проверку живого лица") }
+            PeekSettings.liveness = next
+            self.liveness = next
+            EventLog.log("settings", "liveness → \(next.rawValue)")
+        }
+    }
+
+    /// Live value while dragging; nothing is stored until `commitThreshold`.
+    func previewThreshold(_ value: Float) { threshold = value }
+
+    func commitThreshold() {
+        let next = threshold, old = PeekSettings.matchThreshold
+        guard next != old else { return }
+        run {
+            if next < old {
+                do { try await self.requireTouchID("снизить строгость распознавания") }
+                catch { self.threshold = old; throw error }
+            }
+            PeekSettings.matchThreshold = next
+            EventLog.log("settings", String(format: "match threshold → %.2f", next))
+        }
+    }
+
+    func setSessionHours(_ hours: Int) {
+        guard hours != sessionHours else { return }
+        run {
+            if hours > self.sessionHours { try await self.requireTouchID("продлить сессию Peek") }
+            PeekSettings.sessionHours = hours
+            self.sessionHours = hours
+            self.core.vault.sessionDuration = TimeInterval(hours * 3600)
+            EventLog.log("settings", "session → \(hours) h")
+            self.message = "Применится со следующего открытия сессии"
+        }
+    }
+
+    // MARK: General
+
+    func setLogin(_ enabled: Bool) {
+        LoginItem.setEnabled(enabled)
+        loginEnabled = LoginItem.isEnabled
+    }
+
+    // MARK: Journal
+
+    func loadJournal() {
+        let text = (try? String(contentsOf: EventLog.url, encoding: .utf8)) ?? ""
+        journal = text.split(separator: "\n").suffix(300).reversed().map(String.init)
+    }
+
+    func revealJournal() { NSWorkspace.shared.open(EventLog.url) }
+
+    // MARK: Helpers
+
+    private func requireTouchID(_ reason: String) async throws {
+        try await LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
+    }
+
+    private func note(_ name: String, _ value: Bool) { EventLog.log("settings", "\(name) → \(value)") }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        message = nil
+        Task {
+            do { try await action() }
+            catch let error as LAError where error.code == .userCancel || error.code == .appCancel {}
+            catch { message = "❌ \(error.localizedDescription)" }
+        }
+    }
+}

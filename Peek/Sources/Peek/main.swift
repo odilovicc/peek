@@ -10,11 +10,12 @@ final class AppController: NSObject, NSWindowDelegate {
     private var unlocker: UnlockCoordinator?
     private var onboarding: OnboardingModel?
     private var diagnosticsWindow: NSWindow?
+    private var settingsWindow: NSWindow?
 
     func start() {
         EventLog.log("app", "started · vault: \(core.vault.state) · liveness: \(PeekSettings.liveness.rawValue) · prompts: \(PeekSettings.unlocksSystemPrompts)")
         menu = StatusMenu(core: core, onSetup: { [weak self] in self?.showOnboarding() },
-                          onDiagnostics: { [weak self] in self?.showDiagnostics() })
+                          onSettings: { [weak self] in self?.showSettings() })
         let unlocker = UnlockCoordinator(core: core, island: island)
         unlocker.onLock = { [weak self] in self?.onboarding?.cancel() }
         unlocker.start()
@@ -48,6 +49,33 @@ final class AppController: NSObject, NSWindowDelegate {
         island.present(OnboardingView(model: model), size: model.size)
     }
 
+    func showSettings() {
+        if settingsWindow == nil {
+            let model = SettingsModel(core: core)
+            model.onSetup = { [weak self] in self?.showOnboarding() }
+            model.onDiagnostics = { [weak self] in self?.showDiagnostics() }
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 580),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.title = "Настройки Peek"
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.contentViewController = NSHostingController(rootView: SettingsView(model: model))
+            window.setContentSize(NSSize(width: 820, height: 580))
+            window.center()
+            settingsWindow = window
+        }
+        // An accessory app has no Dock icon or Cmd-Tab entry; show both while settings are open.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Reopening Peek: setup on first run, otherwise the settings window.
+    func reopen() {
+        if core.vault.state == .missing { showOnboarding() } else { showSettings() }
+    }
+
     func showDiagnostics() {
         if diagnosticsWindow == nil {
             let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable],
@@ -64,10 +92,33 @@ final class AppController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === settingsWindow {
+            settingsWindow = nil
+            NSApp.setActivationPolicy(.accessory)
+            return
+        }
         // Drop the hosting view so DebugView.onDisappear releases the camera.
         diagnosticsWindow?.contentView = nil
         diagnosticsWindow = nil
     }
+}
+
+/// Minimal menu bar for when the settings window is up: Quit, Close and the editing shortcuts.
+@MainActor
+func makeMainMenu() -> NSMenu {
+    let main = NSMenu()
+    func submenu(_ title: String, _ items: [(String, Selector, String)]) {
+        let holder = NSMenuItem()
+        let menu = NSMenu(title: title)
+        for (name, action, key) in items { menu.addItem(withTitle: name, action: action, keyEquivalent: key) }
+        holder.submenu = menu
+        main.addItem(holder)
+    }
+    submenu("Peek", [("Выйти из Peek", #selector(NSApplication.terminate(_:)), "q")])
+    submenu("Правка", [("Вырезать", #selector(NSText.cut(_:)), "x"), ("Копировать", #selector(NSText.copy(_:)), "c"),
+                       ("Вставить", #selector(NSText.paste(_:)), "v"), ("Выбрать всё", #selector(NSText.selectAll(_:)), "a")])
+    submenu("Окно", [("Закрыть", #selector(NSWindow.performClose(_:)), "w")])
+    return main
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -75,16 +126,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
+            NSApp.mainMenu = makeMainMenu()
             let controller = AppController()
             controller.start()
             self.controller = controller
         }
     }
 
-    /// Opening Peek again while it runs (Finder, Spotlight, `open`) shows setup — the menu-bar
+    /// Opening Peek again while it runs (Finder, Spotlight, `open`) shows settings — the menu-bar
     /// icon can be hidden behind the notch when the menu bar is crowded.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainActor.assumeIsolated { controller?.showOnboarding() }
+        MainActor.assumeIsolated { controller?.reopen() }
         return false
     }
 }
