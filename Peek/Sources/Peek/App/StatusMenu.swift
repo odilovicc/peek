@@ -57,5 +57,5 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func unlock() { Task { try? await core.vault.unlock() } }
     @objc private func setup() { onSetup() }
     @objc private func settings() { onSettings() }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quit() { (NSApp.delegate as? AppDelegate)?.requestQuit(nil) }
 }

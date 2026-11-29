@@ -7,6 +7,7 @@ import AVFoundation
 import LocalAuthentication
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct CameraOption: Identifiable, Hashable {
     let id: String
@@ -19,6 +20,9 @@ final class SettingsModel {
     let core: PeekCore
     var onSetup: () -> Void = {}
     var onDiagnostics: () -> Void = {}
+    var onProtectionChanged: () -> Void = {}
+    private(set) var protectedApps = AppLockStore.apps
+    private(set) var relockMinutes = AppLockStore.relockMinutes
 
     private(set) var liveness = PeekSettings.liveness
     private(set) var threshold = PeekSettings.matchThreshold
@@ -142,6 +146,57 @@ final class SettingsModel {
             EventLog.log("settings", "session → \(hours) h")
             self.message = "Применится со следующего открытия сессии"
         }
+    }
+
+    // MARK: App lock
+
+    func addApps() {
+        let panel = NSOpenPanel()
+        panel.title = "Какие приложения защитить?"
+        panel.prompt = "Защитить"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        var apps = AppLockStore.apps
+        var refused: [String] = []
+        for url in panel.urls {
+            guard let id = Bundle(url: url)?.bundleIdentifier else { continue }
+            let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            if AppLockStore.forbidden.contains(id) { refused.append(name); continue }
+            if !apps.contains(where: { $0.bundleID == id }) {
+                apps.append(ProtectedApp(bundleID: id, name: name, path: url.path))
+                EventLog.log("applock", "protection added: \(name)")
+            }
+        }
+        save(apps)
+        if !refused.isEmpty { message = "❌ Нельзя защитить: \(refused.joined(separator: ", "))" }
+    }
+
+    func removeApp(_ app: ProtectedApp) {
+        run {
+            try await self.requireTouchID("снять защиту с \(app.name)")
+            self.save(AppLockStore.apps.filter { $0 != app })
+            EventLog.log("applock", "protection removed: \(app.name)")
+        }
+    }
+
+    func setRelockMinutes(_ minutes: Int) {
+        guard minutes != relockMinutes else { return }
+        run {
+            if minutes > self.relockMinutes { try await self.requireTouchID("реже спрашивать лицо") }
+            AppLockStore.relockMinutes = minutes
+            self.relockMinutes = minutes
+            self.onProtectionChanged()
+            EventLog.log("settings", "app relock → \(minutes) min")
+        }
+    }
+
+    private func save(_ apps: [ProtectedApp]) {
+        AppLockStore.apps = apps
+        withAnimation(Theme.spring) { protectedApps = apps }
+        onProtectionChanged()
     }
 
     // MARK: General

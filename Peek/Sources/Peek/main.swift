@@ -1,5 +1,6 @@
 // Peek — menu-bar app: onboarding in the island, lock-screen face unlock, diagnostics window.
 import AppKit
+import LocalAuthentication
 import SwiftUI
 
 @MainActor
@@ -8,6 +9,7 @@ final class AppController: NSObject, NSWindowDelegate {
     let island = IslandController()
     private var menu: StatusMenu?
     private var unlocker: UnlockCoordinator?
+    private var appLock: AppLockCoordinator?
     private var onboarding: OnboardingModel?
     private var diagnosticsWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -20,6 +22,10 @@ final class AppController: NSObject, NSWindowDelegate {
         unlocker.onLock = { [weak self] in self?.onboarding?.cancel() }
         unlocker.start()
         self.unlocker = unlocker
+
+        let appLock = AppLockCoordinator(core: core)
+        appLock.start()
+        self.appLock = appLock
 
         LoginItem.enableOnFirstInstalledLaunch()
         EventLog.log("app", "path: \(Bundle.main.bundlePath) · login item: \(LoginItem.statusDescription) · camera: \(Permissions.camera) · accessibility: \(Permissions.accessibility)")
@@ -54,6 +60,7 @@ final class AppController: NSObject, NSWindowDelegate {
             let model = SettingsModel(core: core)
             model.onSetup = { [weak self] in self?.showOnboarding() }
             model.onDiagnostics = { [weak self] in self?.showDiagnostics() }
+            model.onProtectionChanged = { [weak self] in self?.appLock?.protectionChanged() }
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
@@ -119,7 +126,7 @@ func makeMainMenu() -> NSMenu {
         holder.submenu = menu
         main.addItem(holder)
     }
-    submenu("Peek", [("Выйти из Peek", #selector(NSApplication.terminate(_:)), "q")])
+    submenu("Peek", [("Выйти из Peek", #selector(AppDelegate.requestQuit(_:)), "q")])
     submenu("Правка", [("Вырезать", #selector(NSText.cut(_:)), "x"), ("Копировать", #selector(NSText.copy(_:)), "c"),
                        ("Вставить", #selector(NSText.paste(_:)), "v"), ("Выбрать всё", #selector(NSText.selectAll(_:)), "a")])
     submenu("Окно", [("Закрыть", #selector(NSWindow.performClose(_:)), "w")])
@@ -135,6 +142,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let controller = AppController()
             controller.start()
             self.controller = controller
+        }
+    }
+
+    /// Quitting removes app protection, so with protected apps it takes Touch ID. System logout and
+    /// shutdown go through `terminate` directly and are never blocked.
+    @objc func requestQuit(_ sender: Any?) {
+        guard !AppLockStore.apps.isEmpty else { return NSApp.terminate(sender) }
+        Task { @MainActor in
+            do {
+                try await LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
+                                                     localizedReason: "выйти из Peek и снять защиту приложений")
+                NSApp.terminate(sender)
+            } catch {}
         }
     }
 

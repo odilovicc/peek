@@ -1,0 +1,55 @@
+import Foundation
+import Testing
+@testable import Peek
+
+@Suite struct AppLockPolicyTests {
+    private let policy = AppLockPolicy()
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    @Test func newAppNeedsAuth() {
+        #expect(policy.needsAuth(.init(), now: t0))
+    }
+
+    @Test func grantLastsWhileInUseAndExpiresAfterFiveIdleMinutes() {
+        var s = AppLockPolicy.AppState()
+        policy.grant(&s, now: t0)
+        #expect(!policy.needsAuth(s, now: t0 + 299))
+        #expect(policy.needsAuth(s, now: t0 + 301))
+        s.lastActive = t0 + 1000                       // used again later
+        #expect(!policy.needsAuth(s, now: t0 + 1200))
+    }
+
+    @Test func revokeAsksAgain() {
+        var s = AppLockPolicy.AppState()
+        policy.grant(&s, now: t0)
+        policy.revoke(&s)
+        #expect(policy.needsAuth(s, now: t0 + 1))
+    }
+
+    @Test func thirdFailureLocksOutForOneMinute() {
+        var s = AppLockPolicy.AppState()
+        #expect(!policy.recordFailure(&s, now: t0))
+        #expect(policy.attemptsLeft(s) == 2)
+        #expect(!policy.recordFailure(&s, now: t0 + 1))
+        #expect(policy.recordFailure(&s, now: t0 + 2))
+        #expect(policy.lockoutRemaining(s, now: t0 + 2) == 60)
+        #expect(!policy.recordFailure(&s, now: t0 + 10))   // ignored during lockout
+        #expect(policy.lockoutRemaining(s, now: t0 + 63) == 0)
+        #expect(policy.attemptsLeft(s) == 3)               // fresh set of attempts afterwards
+    }
+
+    @Test func successResetsFailures() {
+        var s = AppLockPolicy.AppState()
+        policy.recordFailure(&s, now: t0)
+        policy.recordFailure(&s, now: t0)
+        policy.grant(&s, now: t0)
+        #expect(policy.attemptsLeft(s) == 3)
+    }
+
+    @Test func onlyStrangersAndSpoofsCount() {
+        #expect(FaceScan.Outcome.stranger.isIntrusion)
+        #expect(FaceScan.Outcome.spoof.isIntrusion)
+        #expect(!FaceScan.Outcome.noFace.isIntrusion)
+        #expect(!FaceScan.Outcome.weakTurn.isIntrusion)
+    }
+}

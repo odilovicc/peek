@@ -39,27 +39,7 @@ final class UnlockCoordinator {
     private let island: IslandController
     private let monitor = LockMonitor()
     private let prompts = SystemPromptWatcher()
-    private var streamID: UUID?
-    private var timeoutTask: Task<Void, Never>?
-    private var decider = UnlockDecider()
-    private var liveness = LivenessAnalyzer()
-    private var livenessConfirmed = false
-    private var waitingForLiveness = false
-    /// Logging only: best similarity seen this scan, liveness verdict, scan start.
-    private var bestSimilarity: Float?
-    private var loggedLiveness = false
-    private var loggedWaiting = false
-    private var scanStartedAt = Date()
-    private var bestDepth: LivenessScoring.PoseDepthDetail?
-    private var maxDeviceOverlap: CGFloat = 0
-    private var maxGlare: Float = 0
-
-    /// Liveness cues in use (tuned on 2026-11-29 journal data):
-    /// • blink excluded — a phone photo passed via a false blink (landmark jitter);
-    /// • glare excluded — fired on the owner's glasses (0.07–0.12) but not on photos (≤ 0.05);
-    /// • device bezel kept — 0.89–1.00 on photos, ≤ 0.24 single frames on the owner;
-    /// • depth-pose is the proof of life — a flat picture keeps the nose fixed relative to the eyes.
-    static let heavyCues: Set<LivenessCue> = [.deviceDetected, .depthPose]
+    private var scan: FaceScan?
 
     init(core: PeekCore, island: IslandController) {
         self.core = core
@@ -103,7 +83,7 @@ final class UnlockCoordinator {
         context = .lockScreen
         if SystemAuthState.requiresManualPassword {
             EventLog.log("lock", "macOS requires a typed password — staying out of the way")
-            stopStream()
+            stopScan()
             hide()
             return
         }
@@ -123,7 +103,7 @@ final class UnlockCoordinator {
     private func didUnlock() {
         guard context == .lockScreen else { return }
         let wasSuccess = phase == .success
-        stopStream()
+        stopScan()
         Task {
             if wasSuccess { try? await Task.sleep(for: .milliseconds(500)) }
             if context == .lockScreen { hide() }
@@ -154,7 +134,7 @@ final class UnlockCoordinator {
         EventLog.log("prompt", "password field no longer focused (prompt closed or focus moved)")
         guard case .prompt = context else { return }
         let wasSuccess = phase == .success
-        stopStream()
+        stopScan()
         Task {
             if wasSuccess { try? await Task.sleep(for: .milliseconds(500)) }
             if case .prompt = context { hide() }
@@ -197,93 +177,23 @@ final class UnlockCoordinator {
     private func beginScan() {
         guard readinessProblem == nil else { return }
         if context == .lockScreen, !LockMonitor.isScreenLocked() { return }
-        decider = UnlockDecider(config: .init(timeout: PeekSettings.scanTimeout))
-        liveness = LivenessAnalyzer(windowDuration: 3)
-        let mode = PeekSettings.liveness.mode
-        liveness.modeProvider = { mode ?? .light }
-        liveness.enabledCuesProvider = { Self.heavyCues }
-        bestDepth = nil
-        maxDeviceOverlap = 0
-        maxGlare = 0
-        livenessConfirmed = mode == nil
-        waitingForLiveness = false
-        bestSimilarity = nil
-        loggedLiveness = false
-        loggedWaiting = false
-        scanStartedAt = Date()
-        EventLog.log("scan", "start · context: \(contextName) · liveness: \(PeekSettings.liveness.rawValue)")
+        scan?.cancel()
+        let scan = FaceScan(core: core, label: Self.name(of: context))
+        scan.onHint = { [weak self] hint in self?.setHint(hint) }
+        scan.onFinish = { [weak self] outcome in
+            if outcome == .matched { self?.succeed() } else { self?.fail(outcome.message) }
+        }
+        self.scan = scan
         show(.scanning("Смотрю…"))
-        if streamID == nil {
-            streamID = core.faces.subscribe(withLiveness: mode != nil) { [weak self] analysis in self?.consume(analysis) }
-        }
-        timeoutTask?.cancel()
-        timeoutTask = Task { [weak self] in
-            // Backstop: no frames at all, or a match that never got liveness confirmation.
-            try? await Task.sleep(for: .seconds(PeekSettings.scanTimeout + 4))
-            guard let self, !Task.isCancelled, case .scanning = self.phase else { return }
-            self.fail(self.waitingForLiveness ? "Поверни голову чуть сильнее" : "Лицо не найдено")
-        }
-    }
-
-    private func consume(_ analysis: FrameAnalysis) {
-        guard case .scanning = phase else { return }
-
-        // Liveness is fed every frame with a face, matched or not — an independent gate.
-        if !livenessConfirmed, let frame = analysis.liveness {
-            let decision = liveness.observe(frame).decision
-            recordLivenessStats(frame)
-            switch decision {
-            case .denied(let cue):
-                EventLog.log("liveness", "DENIED by \(cue.title)")
-                return fail("Похоже на фото или экран")
-            case .confirmed(let cue):
-                livenessConfirmed = true
-                EventLog.log("liveness", "confirmed by \(cue?.title ?? "light mode (no deny cue fired)") after \(elapsed)")
-            case .pending:
-                break
-            }
-        }
-
-        let match = analysis.embedding.flatMap { embedding in
-            core.modelIdentifier.flatMap { model in
-                FaceMatcher.bestMatch(for: embedding, in: core.vault.contents?.identities ?? [], modelIdentifier: model,
-                                      threshold: PeekSettings.matchThreshold)
-            }
-        }
-        if let m = match { bestSimilarity = max(bestSimilarity ?? -1, m.centroidSimilarity) }
-        switch decider.feed(match: match) {
-        case .matched(let m) where livenessConfirmed:
-            EventLog.log("match", String(format: "MATCH %@ · centroid %.3f · best sample %.3f · %@", m.name, m.centroidSimilarity, m.maxSampleSimilarity, elapsed))
-            succeed()
-        case .matched:
-            if !loggedWaiting {
-                loggedWaiting = true
-                EventLog.log("match", "face matched, waiting for liveness confirmation")
-            }
-            waitingForLiveness = true
-            setHint(Self.livenessHint)
-        case .notRecognized:
-            EventLog.log("match", String(format: "NOT RECOGNIZED · best centroid %.3f", bestSimilarity ?? 0))
-            fail("Не узнал")
-        case .timedOut:
-            EventLog.log("match", "timed out · last issue: \(analysis.issue?.message ?? "none") · waiting for liveness: \(waitingForLiveness)")
-            fail(waitingForLiveness ? "Поверни голову чуть сильнее" : "Лицо не найдено")
-        case .pending:
-            switch analysis.issue {
-            case .tooFar?: setHint("Подвинься ближе")
-            case .visionError?, .embedError?: setHint(analysis.issue!.message)
-            default: setHint(waitingForLiveness ? Self.livenessHint : "Смотрю…")
-            }
-        }
+        scan.start()
     }
 
     private func setHint(_ hint: String) {
-        if phase != .scanning(hint) { phase = .scanning(hint) }
+        if case .scanning = phase, phase != .scanning(hint) { phase = .scanning(hint) }
     }
 
     private func succeed() {
-        logLivenessSummary(outcome: "success")
-        stopStream()
+        stopScan()
         show(.success)
         guard let password = core.vault.contents?.password else { return fail("Пароль не сохранён") }
         let context = self.context
@@ -312,54 +222,23 @@ final class UnlockCoordinator {
     }
 
     private func fail(_ message: String) {
-        EventLog.log("scan", "failed: \(message) · \(elapsed)")
-        logLivenessSummary(outcome: "failure")
-        stopStream()
+        stopScan()
         failureCount += 1
         PeekSettings.haptic(.generic)
         show(.failure(message))
     }
 
-    private func stopStream() {
-        timeoutTask?.cancel()
-        core.faces.unsubscribe(streamID)
-        streamID = nil
+    private func stopScan() {
+        scan?.cancel()
+        scan = nil
     }
 
     private func reset() {
-        stopStream()
+        stopScan()
         hide()
         context = .lockScreen
     }
 
-    static let livenessHint = "Поверни голову влево-вправо"
-
-    private func recordLivenessStats(_ frame: LivenessFrame) {
-        maxDeviceOverlap = max(maxDeviceOverlap, frame.deviceOverlapFraction ?? 0)
-        maxGlare = max(maxGlare, LivenessCues.glossGlare(frame).level)
-        if let d = LivenessScoring.poseDepthDetail(liveness.frames),
-           d.pairs >= 6, d.yawRangeDegrees >= (bestDepth?.yawRangeDegrees ?? 0) {
-            bestDepth = d
-        }
-    }
-
-    /// Raw liveness numbers for tuning thresholds on real attempts (own face vs. photo).
-    private func logLivenessSummary(outcome: String) {
-        guard PeekSettings.liveness != .off else { return }
-        let snapshot = liveness.lastSnapshot
-        let depth = bestDepth.map {
-            String(format: "yaw range %.1f° · r %+.2f · slope %+.3f · n %d", $0.yawRangeDegrees, $0.correlation, $0.slope, $0.pairs)
-        } ?? "no usable head turn"
-        EventLog.log("liveness", String(
-            format: "summary (%@) · frames %d · depth: %@ · blink(ignored): %@ · device overlap max %.2f · glare max %.3f · decision %@",
-            outcome, snapshot.frameCount, depth, snapshot.state(for: .blink).hasFired ? "yes" : "no",
-            maxDeviceOverlap, maxGlare, String(describing: snapshot.decision)))
-    }
-
-    // MARK: Logging helpers
-
-    private var elapsed: String { String(format: "%.1fs", Date().timeIntervalSince(scanStartedAt)) }
-    private var contextName: String { Self.name(of: context) }
     private nonisolated static func name(of context: Context) -> String {
         switch context {
         case .lockScreen: return "lock screen"

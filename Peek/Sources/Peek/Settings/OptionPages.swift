@@ -103,6 +103,61 @@ struct UnlockPage: View {
     }
 }
 
+struct AppsPage: View {
+    let model: SettingsModel
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack(alignment: .bottom) {
+                PageTitle(title: "Приложения", subtitle: "Открываются только по лицу. 3 чужие попытки — блокировка на минуту.")
+                Button { model.addApps() } label: { Label("Добавить", systemImage: "plus") }
+                    .buttonStyle(PillButtonStyle(kind: .primary))
+            }
+            .appear(0)
+            Card {
+                if model.protectedApps.isEmpty {
+                    VStack(spacing: 10) {
+                        FaceGlyph(state: .idle, size: 48, color: Theme.ink)
+                        Text("Пока ничего не защищено").font(.system(size: 13, weight: .semibold))
+                        Text("Добавь, например, мессенджер или почту.").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(model.protectedApps) { app in
+                            HStack(spacing: 12) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().frame(width: 34, height: 34)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(app.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                                    Text(app.bundleID).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                                }
+                                Spacer()
+                                Tag(text: "Защищено", color: Theme.green)
+                                Button { model.removeApp(app) } label: { Image(systemName: "trash") }
+                                    .buttonStyle(PillButtonStyle(kind: .destructive)).help("Снять защиту (Touch ID)")
+                            }
+                            .padding(.vertical, 10)
+                            .transition(.opacity.combined(with: .move(edge: .trailing)))
+                            if app != model.protectedApps.last { Divider() }
+                        }
+                    }
+                }
+            }
+            .appear(1)
+            Card(title: "Повторный запрос") {
+                SettingRow(title: "Спрашивать снова после паузы", detail: "Блокировка экрана всегда сбрасывает доступ.") {
+                    Segmented(options: [(1, "1 мин"), (5, "5 мин"), (15, "15 мин")],
+                              selection: model.relockMinutes) { model.setRelockMinutes($0) }
+                        .frame(width: 220)
+                }
+            }
+            .appear(2)
+            Text("Это защита от тех, кто сел за твой разблокированный Мак. Тот, кто умеет закрыть Peek через «Мониторинг системы» или терминал, её обойдёт.")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.muted).appear(3)
+        }
+    }
+}
+
 struct SecurityPage: View {
     let model: SettingsModel
     @State private var confirmingReset = false

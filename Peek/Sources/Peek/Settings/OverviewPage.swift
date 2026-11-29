@@ -162,6 +162,7 @@ struct ActivityList: View {
         let (icon, color): (String, Color) = switch item.kind {
         case .unlock: ("lock.open.fill", Theme.green)
         case .prompt: ("key.fill", Theme.accent)
+        case .appUnlock: ("app.badge.checkmark.fill", Theme.accent)
         case .rejected: ("xmark", Theme.amber)
         case .spoof: ("exclamationmark.shield.fill", Theme.red)
         case .session: ("touchid", Theme.violet)

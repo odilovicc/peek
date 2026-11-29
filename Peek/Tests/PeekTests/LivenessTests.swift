@@ -89,7 +89,7 @@ import Testing
     }
 
     @Test func heavyIgnoresBlink() {
-        var e = LivenessEvaluator(mode: .heavy, enabledCues: UnlockCoordinator.heavyCues)
+        var e = LivenessEvaluator(mode: .heavy, enabledCues: FaceScan.heavyCues)
         for _ in 0..<5 { #expect(e.observe([.blink: CueReading(level: 1, confidence: 1)]).decision == .pending) }
         var last = LivenessDecision.pending
         for _ in 0..<2 { last = e.observe([.depthPose: CueReading(level: 1, confidence: 1)]).decision }

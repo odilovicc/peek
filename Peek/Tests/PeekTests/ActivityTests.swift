@@ -38,3 +38,20 @@ import Testing
         #expect(s == ActivityStats())
     }
 }
+
+@Suite struct AppLockActivityTests {
+    private let journal = """
+    2026-11-29 16:00:00.000  [scan] start · context: app Telegram · liveness: heavy
+    2026-11-29 16:00:03.000  [scan] failed: Не узнал · 3.0s
+    2026-11-29 16:00:03.001  [applock] failed Telegram: Не узнал
+    2026-11-29 16:00:03.002  [applock] lockout Telegram 60s
+    2026-11-29 16:02:00.000  [applock] unlocked Telegram (Touch ID)
+    """
+
+    @Test func appEventsAppearOnce() {
+        let items = Activity.items(from: journal)
+        #expect(items.map(\.kind) == [.appUnlock, .spoof, .rejected])
+        #expect(items[1].detail == "Telegram")
+        #expect(items[0].detail == "Telegram (Touch ID)")
+    }
+}

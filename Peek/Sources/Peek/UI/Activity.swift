@@ -3,7 +3,7 @@
 import Foundation
 
 struct ActivityItem: Identifiable, Equatable {
-    enum Kind: Equatable { case unlock, prompt, rejected, spoof, session, setup }
+    enum Kind: Equatable { case unlock, appUnlock, prompt, rejected, spoof, session, setup }
 
     let id: Int
     let date: Date
@@ -45,7 +45,12 @@ enum Activity {
 
     /// Newest first.
     static func items(from journal: String) -> [ActivityItem] {
-        journal.split(separator: "\n").enumerated().compactMap { index, raw -> ActivityItem? in
+        let lines = journal.split(separator: "\n")
+        // Failures of app-lock scans are reported by their own "applock" lines — don't list them twice.
+        func isAppScan(_ index: Int) -> Bool {
+            lines[..<index].last { $0.contains("[scan] start · context: ") }?.contains("context: app ") ?? false
+        }
+        return lines.enumerated().compactMap { index, raw -> ActivityItem? in
             guard let line = split(raw) else { return nil }
             let m = line.message
             func item(_ kind: ActivityItem.Kind, _ title: String, _ detail: String) -> ActivityItem {
@@ -58,13 +63,19 @@ enum Activity {
                     : item(.prompt, "Пароль вписан за тебя", "Системное окно")
             case "type" where m.hasPrefix("NOT ACCEPTED"):
                 return item(.rejected, "Пароль не принят", "Обнови пароль в Peek")
-            case "scan" where m.hasPrefix("failed: "):
+            case "scan" where m.hasPrefix("failed: ") && !isAppScan(index):
                 let reason = m.dropFirst("failed: ".count).components(separatedBy: " · ").first ?? ""
                 return reason.contains("фото")
                     ? item(.spoof, "Отклонена подделка", reason)
                     : item(.rejected, "Вход отклонён", reason)
             case "vault" where m.hasPrefix("session opened"):
                 return item(.session, "Сессия Touch ID открыта", "")
+            case "applock" where m.hasPrefix("unlocked "):
+                return item(.appUnlock, "Приложение открыто", String(m.dropFirst("unlocked ".count)))
+            case "applock" where m.hasPrefix("failed "):
+                return item(.rejected, "Приложение не открыто", String(m.dropFirst("failed ".count)))
+            case "applock" where m.hasPrefix("lockout "):
+                return item(.spoof, "Блокировка на минуту", String(m.dropFirst("lockout ".count).dropLast(4)))
             case "setup" where m.hasPrefix("enrollment saved"):
                 return item(.setup, "Лицо отсканировано", "")
             case "setup" where m == "password updated":
@@ -83,7 +94,7 @@ enum Activity {
             case .unlock: stats.unlocksToday += 1
             case .prompt: stats.promptsToday += 1
             case .rejected, .spoof: stats.rejectedToday += 1
-            case .session, .setup: break
+            case .appUnlock, .session, .setup: break
             }
         }
         let durations = journal.split(separator: "\n").compactMap { raw -> Double? in
