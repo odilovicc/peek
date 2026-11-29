@@ -4,6 +4,9 @@ build/
 *.app
 Peek/Resources/ArcFace.mlmodelc/
 
+# downloaded by scripts/fetch-model.sh — non-commercial license, never commit
+Peek/Models/
+
 # local reference clone of Glance — not part of Peek
 glance/
 

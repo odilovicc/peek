@@ -4,7 +4,8 @@ Parts of Peek are adapted from **Glance** — https://github.com/jonnyoo/glance
 (MIT License, Copyright (c) Jonathan Zhou). The lock-screen window code in Glance is itself
 adapted from **SkyLightWindow** — https://github.com/Lakr233/SkyLightWindow (MIT).
 
-`Peek/Models/ArcFace.mlpackage` is Glance's Core ML conversion of InsightFace's `w600k_mbf`
+The face model is not included in this repository; `scripts/fetch-model.sh` downloads it into
+`Peek/Models/`. It is Glance's Core ML conversion of InsightFace's `w600k_mbf`
 ArcFace model (https://github.com/deepinsight/insightface). InsightFace's pretrained models are
 licensed for non-commercial research use only — fine for this personal project, not for distribution.
 
