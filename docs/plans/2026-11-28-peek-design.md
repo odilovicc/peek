@@ -88,7 +88,7 @@ live values (the `enroll_diag` tool built into the app).
 
 ## Milestone 1 results (2026-11-28) — all passed
 
-Spike app: `Spike/` (built with `scripts/bundle.sh Spike PeekSpike dev.peek.spike`).
+Spike app: `Spike/` (later removed; see git history).
 
 | Risk | Result |
 |---|---|

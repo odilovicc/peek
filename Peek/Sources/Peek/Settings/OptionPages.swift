@@ -286,7 +286,7 @@ struct AboutPage: View {
     var body: some View {
         Card {
             VStack(spacing: 12) {
-                FaceGlyph(state: .idle, size: 72, color: Theme.ink)
+                BrandMark(size: 112)
                 Text("Peek").font(.system(size: 28, weight: .bold))
                 Tag(text: "Версия \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")",
                     color: Theme.accent)

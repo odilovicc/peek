@@ -57,7 +57,7 @@ private struct WelcomeStep: View {
     let model: OnboardingModel
     var body: some View {
         HStack(spacing: 24) {
-            Image(systemName: "faceid").font(.system(size: 58, weight: .light)).foregroundStyle(IslandPalette.green)
+            BrandMark(size: 84)
             VStack(alignment: .leading, spacing: 7) {
                 Text("Peek").font(.system(size: 26, weight: .bold))
                 Text("Разблокируй Мак взглядом").font(.system(size: 15)).foregroundStyle(IslandPalette.secondary)

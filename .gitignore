@@ -1,7 +1,10 @@
+# build output
 .build/
 build/
 *.app
-glance/
-diag/enroll_diag
-.DS_Store
 Peek/Resources/ArcFace.mlmodelc/
+
+# local reference clone of Glance — not part of Peek
+glance/
+
+.DS_Store

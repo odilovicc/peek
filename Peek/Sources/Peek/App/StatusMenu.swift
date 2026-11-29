@@ -14,7 +14,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.onSetup = onSetup
         self.onSettings = onSettings
         super.init()
-        item.button?.image = NSImage(systemSymbolName: "faceid", accessibilityDescription: "Peek")
+        item.button?.image = Brand.menuBarIcon
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu

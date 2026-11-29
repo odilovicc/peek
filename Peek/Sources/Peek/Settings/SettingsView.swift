@@ -114,10 +114,7 @@ struct SettingsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                Image(systemName: "faceid")
-                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.ink))
+                BrandMark(size: 34)
                 Text("Peek").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.ink)
                 Spacer()
             }
