@@ -40,6 +40,8 @@ struct FrameAnalysis: @unchecked Sendable {
     var issue: FaceIssue?
     /// Liveness measurements for this frame — only filled for subscribers that asked for them.
     var liveness: LivenessFrame?
+    /// The camera frame this came from — kept for the intruder photo.
+    var frame: CameraFrame?
 
     /// True when the frame produced a trustworthy embedding.
     var isUsable: Bool { issue == nil && embedding != nil }

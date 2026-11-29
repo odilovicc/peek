@@ -68,6 +68,12 @@ enum PeekSettings {
         set { defaults.set(newValue, forKey: "Peek.scanOnLock") }
     }
 
+    /// Any key or trackpad touch on the lock screen starts a scan.
+    static var scansOnTouch: Bool {
+        get { bool("Peek.scanOnTouch", true) }
+        set { defaults.set(newValue, forKey: "Peek.scanOnTouch") }
+    }
+
     static let thresholdRange: ClosedRange<Float> = 0.55...0.80
 
     static var matchThreshold: Float {

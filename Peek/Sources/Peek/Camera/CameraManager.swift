@@ -209,6 +209,16 @@ final class CameraManager: NSObject {
         return cropRenderContext.createCGImage(cropped, from: cropped.extent)
     }
 
+    /// Full-resolution JPEG of a frame (long edge ≤ 1280), for the intruder photo.
+    nonisolated static func jpeg(from frame: CameraFrame, maxEdge: CGFloat = 1280) -> Data? {
+        let longEdge = max(frame.sourceSize.width, frame.sourceSize.height)
+        let scale = min(1, maxEdge / longEdge)
+        let image = frame.source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return cropRenderContext.jpegRepresentation(
+            of: image, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+            options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.82])
+    }
+
     /// `CIContext` is expensive to create and safe to reuse concurrently. Explicitly `nonisolated` since a `static let`
     /// on this `@MainActor` class would otherwise be main-actor-isolated, which the `renderCrop` can't touch.
     private nonisolated static let cropRenderContext = CIContext()

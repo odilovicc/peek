@@ -12,6 +12,7 @@ final class PeekCore {
     let analyzer: FaceAnalyzer?
     let modelError: String?
     let faces: FaceStream
+    let alerts = AlertCenter()
 
     init() {
         do {
@@ -86,6 +87,7 @@ final class FaceStream {
         Task {
             let result = await Task.detached(priority: .userInitiated) { () -> FrameAnalysis in
                 var result = analyzer.analyze(frame.image)
+                result.frame = frame
                 if wantsLiveness, let face = result.face {
                     let crop = CameraManager.renderCrop(from: frame, imageRect: face.boundingBox)
                     result.liveness = LivenessFeatureExtractor.extract(

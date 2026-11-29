@@ -40,6 +40,8 @@ final class UnlockCoordinator {
     private let monitor = LockMonitor()
     private let prompts = SystemPromptWatcher()
     private var scan: FaceScan?
+    private var inputTrigger: InputTrigger?
+    private var inputTask: Task<Void, Never>?
 
     init(core: PeekCore, island: IslandController) {
         self.core = core
@@ -60,13 +62,36 @@ final class UnlockCoordinator {
         EventLog.log("lock", "event: \(event)\(monitor.isSleeping ? " (sleeping)" : "")")
         switch event {
         case .locked:
+            watchInput()
             onLock?()
             if case .prompt = context { reset() }
             settleThen { $0.evaluateLock(autoScan: false) }
         case .wake:
             settleThen { $0.evaluateLock(autoScan: true) }
         case .unlocked:
+            inputTask?.cancel()
             didUnlock()
+        }
+    }
+
+    /// While locked, new keyboard / trackpad activity starts a scan (see InputTrigger).
+    private func watchInput() {
+        inputTask?.cancel()
+        inputTrigger = InputTrigger(lockedAt: Date())
+        inputTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self, PeekSettings.scansOnTouch else { continue }
+                let fired = self.inputTrigger?.update(idle: InputTrigger.systemIdle, now: Date()) ?? false
+                guard fired, LockMonitor.isScreenLocked(), !self.monitor.isSleeping else { continue }
+                switch self.phase {
+                case .scanning, .success: continue
+                default:
+                    EventLog.log("lock", "input at the lock screen → scan")
+                    self.context = .lockScreen
+                    self.beginScan()
+                }
+            }
         }
     }
 
@@ -229,6 +254,7 @@ final class UnlockCoordinator {
     }
 
     private func stopScan() {
+        if scan != nil { inputTrigger?.scanEnded(now: Date()) }
         scan?.cancel()
         scan = nil
     }

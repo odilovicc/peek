@@ -28,6 +28,7 @@ final class SettingsModel {
     private(set) var threshold = PeekSettings.matchThreshold
     var scansOnWake = PeekSettings.scansOnWake { didSet { PeekSettings.scansOnWake = scansOnWake; note("scan on wake", scansOnWake) } }
     var scansOnManualLock = PeekSettings.scansOnManualLock { didSet { PeekSettings.scansOnManualLock = scansOnManualLock; note("scan on manual lock", scansOnManualLock) } }
+    var scansOnTouch = PeekSettings.scansOnTouch { didSet { PeekSettings.scansOnTouch = scansOnTouch; note("scan on touch", scansOnTouch) } }
     var systemPrompts = PeekSettings.unlocksSystemPrompts { didSet { PeekSettings.unlocksSystemPrompts = systemPrompts; note("system prompts", systemPrompts) } }
     var haptics = PeekSettings.haptics { didSet { PeekSettings.haptics = haptics } }
     var scanTimeout = PeekSettings.scanTimeout { didSet { PeekSettings.scanTimeout = scanTimeout } }
@@ -145,6 +146,39 @@ final class SettingsModel {
             self.core.vault.sessionDuration = TimeInterval(hours * 3600)
             EventLog.log("settings", "session → \(hours) h")
             self.message = "Применится со следующего открытия сессии"
+        }
+    }
+
+    // MARK: Alerts
+
+    var alerts: AlertCenter { core.alerts }
+
+    /// Turning alerts off, disconnecting or erasing history is what an intruder would do first.
+    func setAlertsEnabled(_ enabled: Bool) {
+        run {
+            if !enabled { try await self.requireTouchID("выключить оповещения") }
+            self.core.alerts.isEnabled = enabled
+        }
+    }
+
+    func disconnectTelegram() {
+        run {
+            try await self.requireTouchID("отключить Telegram")
+            self.core.alerts.disconnect()
+        }
+    }
+
+    func reconnectTelegram(token: String) {
+        run {
+            if self.core.alerts.isConnected { try await self.requireTouchID("заменить Telegram-бота") }
+            self.core.alerts.connect(token: token)
+        }
+    }
+
+    func clearAttempts() {
+        run {
+            try await self.requireTouchID("удалить историю попыток")
+            self.core.alerts.clearHistory()
         }
     }
 

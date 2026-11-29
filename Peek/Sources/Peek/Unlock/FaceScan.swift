@@ -53,6 +53,8 @@ final class FaceScan {
     private var maxDeviceOverlap: CGFloat = 0
     private var maxGlare: Float = 0
     private var finished = false
+    /// Largest, sharpest face seen — the photo sent if this turns out to be an intruder.
+    private var bestShot: (frame: CameraFrame, score: Float)?
 
     /// - label: what is being unlocked, for the journal.
     init(core: PeekCore, label: String) {
@@ -87,6 +89,11 @@ final class FaceScan {
 
     private func consume(_ analysis: FrameAnalysis) {
         guard !finished else { return }
+
+        if let frame = analysis.frame, analysis.face != nil {
+            let score = (analysis.widthFraction ?? 0) * (0.5 + (analysis.quality ?? 0))
+            if score >= (bestShot?.score ?? 0) { bestShot = (frame, score) }
+        }
 
         // Liveness is fed every frame with a face, matched or not — an independent gate.
         if !livenessConfirmed, let frame = analysis.liveness {
@@ -140,7 +147,17 @@ final class FaceScan {
         if outcome != .matched { EventLog.log("scan", "failed: \(outcome.message) · \(elapsed)") }
         logLivenessSummary(outcome: outcome == .matched ? "success" : "failure")
         cancel()
+        if outcome.isIntrusion, let shot = bestShot, let jpeg = CameraManager.jpeg(from: shot.frame) {
+            core.alerts.report(outcome == .spoof ? .spoof : .stranger, place: Self.place(for: label), jpeg: jpeg)
+        }
+        bestShot = nil
         onFinish?(outcome)
+    }
+
+    static func place(for label: String) -> String {
+        if label == "lock screen" { return "Экран блокировки" }
+        if label.hasPrefix("app ") { return "Приложение \(label.dropFirst(4))" }
+        return "Системное окно пароля"
     }
 
     private var elapsed: String { String(format: "%.1fs", Date().timeIntervalSince(startedAt)) }

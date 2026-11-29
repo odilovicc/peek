@@ -58,7 +58,7 @@ struct FacePage: View {
     }
 }
 
-private struct Switch: View {
+struct Switch: View {
     @Binding var isOn: Bool
     var body: some View {
         Toggle("", isOn: $isOn.animation(Theme.spring)).toggleStyle(.switch).labelsHidden().tint(Theme.green)
@@ -74,6 +74,10 @@ struct UnlockPage: View {
             Card(title: "Экран блокировки") {
                 SettingRow(title: "Сканировать при пробуждении", detail: "После сна, открытия крышки или заставки.") {
                     Switch(isOn: $model.scansOnWake)
+                }
+                Divider()
+                SettingRow(title: "Сканировать при касании", detail: "Клавиша или тачпад на экране блокировки. Первые 4 секунды после блокировки не считаются. Так в кадр попадает и чужой.") {
+                    Switch(isOn: $model.scansOnTouch)
                 }
                 Divider()
                 SettingRow(title: "Сканировать сразу после ручной блокировки",

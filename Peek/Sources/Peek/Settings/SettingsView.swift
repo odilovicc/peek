@@ -3,7 +3,7 @@
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
-    case overview, face, unlock, apps, security, general, journal, about
+    case overview, face, unlock, apps, alerts, security, general, journal, about
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .face: return "Лицо и пароль"
         case .unlock: return "Разблокировка"
         case .apps: return "Приложения"
+        case .alerts: return "Тревоги"
         case .security: return "Безопасность"
         case .general: return "Основные"
         case .journal: return "Активность"
@@ -26,6 +27,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .face: return "faceid"
         case .unlock: return "lock.open"
         case .apps: return "lock.square.stack"
+        case .alerts: return "bell.badge"
         case .security: return "shield"
         case .general: return "gearshape"
         case .journal: return "waveform.path.ecg"
@@ -40,6 +42,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .face: return "сканировать удалить пароль онбординг"
         case .unlock: return "пробуждение блокировка системные окна тачпад вибрация таймаут"
         case .apps: return "защита приложений блокировка telegram попытки"
+        case .alerts: return "telegram оповещения фото чужой попытки незнакомец"
         case .security: return "liveness живое фото порог сессия touch id сброс"
         case .general: return "автозапуск вход камера диагностика"
         case .journal: return "журнал лог события история"
@@ -228,6 +231,7 @@ struct SettingsView: View {
         case .face: FacePage(model: model)
         case .unlock: UnlockPage(model: model)
         case .apps: AppsPage(model: model)
+        case .alerts: AlertsPage(model: model)
         case .security: SecurityPage(model: model)
         case .general: GeneralPage(model: model)
         case .journal: ActivityPage(model: model)
