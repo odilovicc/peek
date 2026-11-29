@@ -1,6 +1,6 @@
-// App lock: protected apps are covered full-screen until the owner's face (or Touch ID) unlocks them.
+// App lock: protected apps' windows are blurred until the owner's face (or Touch ID) unlocks them.
 //
-// • Locked app comes to the front → overlay over every screen, keyboard captured, face scan.
+// • Locked app comes to the front → blur over its windows, keyboard captured, face scan.
 // • Switching away, or a grant expiring in the background → the app is hidden, so its content
 //   is never left visible.
 // • Screen lock revokes every grant.
@@ -158,7 +158,7 @@ final class AppLockCoordinator {
         runningApp = app
         EventLog.log("applock", "locked \(entry.name)")
         let overlay = AppLockOverlay(coordinator: self)
-        overlay.show()
+        overlay.show(pid: app.processIdentifier)
         self.overlay = overlay
 
         let state = states[entry.bundleID] ?? .init()
@@ -257,12 +257,11 @@ final class AppLockCoordinator {
         if case .lockedOut = phase { return }
         scan?.cancel()
         authenticating = true
-        overlay?.setBehindSystemDialogs(true)
         let reason = "открыть \(entry.name)"
         Task {
             defer {
                 authenticating = false
-                overlay?.setBehindSystemDialogs(false)
+                overlay?.refocus()
             }
             do {
                 if core.vault.state != .missing, !core.vault.isUnlocked {

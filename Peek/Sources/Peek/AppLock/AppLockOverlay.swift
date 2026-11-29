@@ -1,6 +1,7 @@
-// The full-screen cover of a locked app: one opaque panel per screen, the main one with controls.
+// The cover of a locked app: a blur over each of its windows, the largest with the unlock controls.
 
 import AppKit
+import Observation
 import SwiftUI
 
 /// Takes keyboard focus without activating Peek (the locked app stays "frontmost"), and swallows
@@ -27,77 +28,178 @@ private final class LockPanel: NSPanel {
     }
 }
 
+/// Blurs only the locked app's windows (the rest of the screen stays usable) and follows them as
+/// they appear, move or resize. The largest window carries the unlock card.
 @MainActor
 final class AppLockOverlay {
-    private var panels: [LockPanel] = []
-    private var primaryPanel: LockPanel?
+    private struct Cover {
+        let panel: LockPanel
+        let state: CoverState
+    }
+
+    private var covers: [CGWindowID: Cover] = [:]
+    private var primaryID: CGWindowID?
+    private var pid: pid_t = 0
+    private var timer: Timer?
     private let coordinator: AppLockCoordinator
-    private static let level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+    /// Key used for the stand-alone card when the app has no visible window yet.
+    private static let placeholderID: CGWindowID = 0
 
     init(coordinator: AppLockCoordinator) { self.coordinator = coordinator }
 
-    func show() {
-        let primary = NSScreen.main ?? NSScreen.screens.first
-        for screen in NSScreen.screens {
-            let panel = LockPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
-                                  backing: .buffered, defer: false)
-            panel.level = Self.level
-            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            panel.backgroundColor = .black
-            panel.isMovable = false
-            panel.hidesOnDeactivate = false
-            panel.onEscape = { [weak coordinator] in coordinator?.hideApp() }
-            panel.onReturn = { [weak coordinator] in coordinator?.startScan() }
-            panel.contentView = NSHostingView(rootView: AppLockView(coordinator: coordinator, showsControls: screen == primary))
-            panel.setFrame(screen.frame, display: true)
-            panel.alphaValue = 0
-            panel.orderFrontRegardless()
-            if screen == primary {
-                panel.makeKey()
-                primaryPanel = panel
-            }
-            NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
-            panels.append(panel)
+    func show(pid: pid_t) {
+        self.pid = pid
+        sync()
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sync() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
-    /// The Touch ID sheet must not end up underneath the cover.
-    func setBehindSystemDialogs(_ behind: Bool) {
-        panels.forEach { $0.level = behind ? .floating : Self.level }
-        if !behind {
-            primaryPanel?.orderFrontRegardless()
-            primaryPanel?.makeKey()
-        }
+    /// After a system dialog (Touch ID) closes, take the keyboard back.
+    func refocus() {
+        guard let primaryID, let cover = covers[primaryID] else { return }
+        cover.panel.orderFrontRegardless()
+        cover.panel.makeKey()
     }
 
     func close() {
-        let closing = panels
-        panels = []
+        timer?.invalidate()
+        timer = nil
+        let closing = covers.values.map(\.panel)
+        covers = [:]
+        primaryID = nil
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.2
+            context.duration = 0.22
             closing.forEach { $0.animator().alphaValue = 0 }
         }, completionHandler: {
             MainActor.assumeIsolated { closing.forEach { $0.orderOut(nil) } }
         })
     }
+
+    // MARK: Window tracking
+
+    /// Frames of the app's ordinary on-screen windows, in Cocoa coordinates.
+    private func appWindows() -> [CGWindowID: NSRect] {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let screenHeight = NSScreen.screens.first?.frame.height else { return [:] }
+        var result: [CGWindowID: NSRect] = [:]
+        for info in list {
+            guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  info[kCGWindowLayer as String] as? Int == 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let id = info[kCGWindowNumber as String] as? CGWindowID,
+                  let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dictionary),
+                  bounds.width > 80, bounds.height > 60 else { continue }
+            // CoreGraphics counts from the top of the primary screen, AppKit from its bottom.
+            result[id] = NSRect(x: bounds.minX, y: screenHeight - bounds.maxY, width: bounds.width, height: bounds.height)
+        }
+        return result
+    }
+
+    private func sync() {
+        var windows = appWindows()
+        if windows.isEmpty, let screen = NSScreen.main {
+            let size = NSSize(width: 420, height: 480)
+            windows[Self.placeholderID] = NSRect(x: screen.frame.midX - size.width / 2,
+                                                 y: screen.frame.midY - size.height / 2,
+                                                 width: size.width, height: size.height)
+        }
+
+        for (id, cover) in covers where windows[id] == nil {
+            cover.panel.orderOut(nil)
+            covers[id] = nil
+        }
+        for (id, frame) in windows {
+            if let cover = covers[id] {
+                if cover.panel.frame != frame { cover.panel.setFrame(frame, display: true) }
+            } else {
+                covers[id] = makeCover(frame)
+            }
+        }
+
+        let largest = windows.max { $0.value.width * $0.value.height < $1.value.width * $1.value.height }?.key
+        if largest != primaryID || covers.values.allSatisfy({ !$0.state.showsControls }) {
+            primaryID = largest
+            for (id, cover) in covers { cover.state.showsControls = id == largest }
+            refocus()
+        }
+    }
+
+    private func makeCover(_ frame: NSRect) -> Cover {
+        let panel = LockPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.hidesOnDeactivate = false
+        panel.onEscape = { [weak coordinator] in coordinator?.hideApp() }
+        panel.onReturn = { [weak coordinator] in coordinator?.startScan() }
+
+        // Behind-window vibrancy blurs the app itself; the mask follows the window's rounded corners.
+        let blur = NSVisualEffectView()
+        blur.blendingMode = .behindWindow
+        blur.material = .fullScreenUI
+        blur.state = .active
+        blur.appearance = NSAppearance(named: .darkAqua)
+        blur.maskImage = Self.roundedMask(radius: 11)
+
+        let state = CoverState()
+        let host = NSHostingView(rootView: AppLockView(coordinator: coordinator, cover: state))
+        host.sizingOptions = []   // the panel follows the app window, never the content
+        host.frame = blur.bounds
+        host.autoresizingMask = [.width, .height]
+        blur.addSubview(host)
+        panel.contentView = blur
+        panel.setFrame(frame, display: true)
+        panel.orderFrontRegardless()
+        return Cover(panel: panel, state: state)
+    }
+
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+}
+
+@MainActor
+@Observable
+final class CoverState {
+    var showsControls = false
 }
 
 struct AppLockView: View {
     let coordinator: AppLockCoordinator
-    let showsControls: Bool
+    let cover: CoverState
     @State private var shake: CGFloat = 0
     @State private var shown = false
 
     var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.07, green: 0.08, blue: 0.11), .black], startPoint: .top, endPoint: .bottom)
-            if showsControls, let app = coordinator.current {
-                card(app)
-                    .offset(x: shake)
-                    .scaleEffect(shown ? 1 : 0.94)
-                    .opacity(shown ? 1 : 0)
-                    .onAppear { withAnimation(Theme.spring) { shown = true } }
+        GeometryReader { proxy in
+            ZStack {
+                Color.black.opacity(0.28)
+                if cover.showsControls, let app = coordinator.current {
+                    card(app)
+                        // Small windows get a scaled-down card instead of a clipped one.
+                        .scaleEffect(min(1, (proxy.size.width - 20) / 380, (proxy.size.height - 20) / 430))
+                        .offset(x: shake)
+                        .scaleEffect(shown ? 1 : 0.94)
+                        .opacity(shown ? 1 : 0)
+                        .onAppear { withAnimation(Theme.spring) { shown = true } }
+                }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
@@ -128,7 +230,7 @@ struct AppLockView: View {
         .foregroundStyle(.white)
         .padding(32)
         .frame(width: 380)
-        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.black.opacity(0.72)))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.09)))
     }
 
