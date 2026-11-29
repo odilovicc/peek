@@ -19,6 +19,25 @@ import Testing
         #expect(!policy.needsAuth(s, now: t0 + 1200))
     }
 
+    @Test func continuousUseKeepsTheGrant() {
+        // Regression (journal 17:50 → 17:56): six minutes of work in Chrome, then a Touch ID
+        // dialog took focus and Peek locked Chrome again.
+        var s = AppLockPolicy.AppState()
+        policy.grant(&s, now: t0)
+        for second in stride(from: 10.0, through: 360, by: 10) {
+            policy.markInUse(&s, idle: 1, now: t0 + second)
+        }
+        #expect(!policy.needsAuth(s, now: t0 + 365))
+    }
+
+    @Test func walkingAwayStillExpiresEvenAfterReturningInput() {
+        var s = AppLockPolicy.AppState()
+        policy.grant(&s, now: t0)
+        policy.markInUse(&s, idle: 500, now: t0 + 600)   // nobody touched it for a long time
+        policy.markInUse(&s, idle: 0, now: t0 + 900)     // someone comes back much later
+        #expect(policy.needsAuth(s, now: t0 + 901))
+    }
+
     @Test func revokeAsksAgain() {
         var s = AppLockPolicy.AppState()
         policy.grant(&s, now: t0)

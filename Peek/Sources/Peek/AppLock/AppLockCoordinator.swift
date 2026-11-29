@@ -69,6 +69,7 @@ final class AppLockCoordinator {
         sweepTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
+                if let front = NSWorkspace.shared.frontmostApplication { self?.markInUse(front) }
                 self?.hideExpiredBackgroundApps()
             }
         }
@@ -149,9 +150,12 @@ final class AppLockCoordinator {
     }
 
     private func deactivated(_ app: NSRunningApplication) {
-        guard let entry = protected(app), let state = states[entry.bundleID], state.unlockedAt != nil,
-              !policy.needsAuth(state, now: Date()) else { return }
-        states[entry.bundleID]?.lastActive = Date()
+        markInUse(app)
+    }
+
+    private func markInUse(_ app: NSRunningApplication) {
+        guard let entry = protected(app), current != entry, states[entry.bundleID] != nil else { return }
+        policy.markInUse(&states[entry.bundleID]!, idle: InputTrigger.systemIdle, now: Date())
     }
 
     private func terminated(_ app: NSRunningApplication) {

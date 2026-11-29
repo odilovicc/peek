@@ -20,6 +20,17 @@ struct AppLockPolicy {
         return now.timeIntervalSince(reference) > relockAfter
     }
 
+    /// Call while the app is in front (and when it loses focus). `idle` is the time since the last
+    /// keyboard/mouse input: real use keeps the grant alive, so a system dialog that steals focus
+    /// for a moment (Touch ID, a password prompt) doesn't re-lock an app you were working in.
+    /// A pause longer than `relockAfter` is not bridged: coming back later still asks again.
+    func markInUse(_ state: inout AppState, idle: TimeInterval, now: Date) {
+        guard state.unlockedAt != nil, let last = state.lastActive else { return }
+        let usedAt = now.addingTimeInterval(-idle)
+        guard usedAt > last, usedAt.timeIntervalSince(last) <= relockAfter else { return }
+        state.lastActive = usedAt
+    }
+
     func lockoutRemaining(_ state: AppState, now: Date) -> TimeInterval {
         max(state.lockedOutUntil?.timeIntervalSince(now) ?? 0, 0)
     }
