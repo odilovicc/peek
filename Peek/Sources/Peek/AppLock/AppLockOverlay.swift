@@ -29,7 +29,9 @@ private final class LockPanel: NSPanel {
 }
 
 /// Blurs only the locked app's windows (the rest of the screen stays usable) and follows them as
-/// they appear, move or resize. The largest window carries the unlock card.
+/// they appear, move or resize. The unlock card goes where the camera is: on the largest window
+/// if that window is on the camera's screen, otherwise as its own card on that screen, so you see
+/// the scan while looking at the camera.
 @MainActor
 final class AppLockOverlay {
     private struct Cover {
@@ -45,6 +47,17 @@ final class AppLockOverlay {
     private var menuCovers: [LockPanel] = []
     private var menuFrames: [NSRect] = []
     private var ticksUntilMenuRefresh = 0
+    /// Stand-alone card on the camera's screen (app is on another monitor).
+    private var remoteCard: LockPanel?
+    /// The built-in display when the built-in camera is in use; nil when that can't be told.
+    private var cameraScreen: NSScreen? {
+        guard usesBuiltInCamera else { return nil }
+        return NSScreen.screens.first { screen in
+            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            return number.map { CGDisplayIsBuiltin($0) != 0 } ?? false
+        }
+    }
+    private var usesBuiltInCamera = true
     private var timer: Timer?
     private let coordinator: AppLockCoordinator
     /// Key used for the stand-alone card when the app has no visible window yet.
@@ -55,6 +68,7 @@ final class AppLockOverlay {
     func show(pid: pid_t, fullCover: Bool) {
         self.pid = pid
         self.fullCover = fullCover
+        usesBuiltInCamera = CameraManager.resolvedDevice()?.deviceType == .builtInWideAngleCamera
         sync()
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync() }
@@ -65,6 +79,11 @@ final class AppLockOverlay {
 
     /// After a system dialog (Touch ID) closes, take the keyboard back.
     func refocus() {
+        if let remoteCard {
+            remoteCard.orderFrontRegardless()
+            remoteCard.makeKey()
+            return
+        }
         guard let primaryID, let cover = covers[primaryID] else { return }
         cover.panel.orderFrontRegardless()
         cover.panel.makeKey()
@@ -73,7 +92,8 @@ final class AppLockOverlay {
     func close() {
         timer?.invalidate()
         timer = nil
-        let closing = covers.values.map(\.panel) + menuCovers
+        let closing = covers.values.map(\.panel) + menuCovers + [remoteCard].compactMap { $0 }
+        remoteCard = nil
         menuCovers = []
         menuFrames = []
         covers = [:]
@@ -193,12 +213,62 @@ final class AppLockOverlay {
             }
         }
 
-        let largest = windows.max { $0.value.width * $0.value.height < $1.value.width * $1.value.height }?.key
-        if largest != primaryID || covers.values.allSatisfy({ !$0.state.showsControls }) {
-            primaryID = largest
-            for (id, cover) in covers { cover.state.showsControls = id == largest }
-            refocus()
+        let largest = windows.max { $0.value.width * $0.value.height < $1.value.width * $1.value.height }
+        let remoteScreen: NSScreen? = cameraScreen.flatMap { camera in
+            guard let frame = largest?.value else { return nil }
+            let center = NSPoint(x: frame.midX, y: frame.midY)
+            return camera.frame.contains(center) ? nil : camera
         }
+
+        if let remoteScreen {
+            showRemoteCard(on: remoteScreen)
+            for cover in covers.values {
+                cover.state.showsControls = false
+                cover.state.pointsToCamera = true
+            }
+            primaryID = largest?.key
+        } else {
+            let hadRemote = remoteCard != nil
+            remoteCard?.orderOut(nil)
+            remoteCard = nil
+            for cover in covers.values { cover.state.pointsToCamera = false }
+            if hadRemote || largest?.key != primaryID || covers.values.allSatisfy({ !$0.state.showsControls }) {
+                primaryID = largest?.key
+                for (id, cover) in covers { cover.state.showsControls = id == largest?.key }
+                refocus()
+            }
+        }
+    }
+
+    private func showRemoteCard(on screen: NSScreen) {
+        let size = NSSize(width: 420, height: 480)
+        let frame = NSRect(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.midY - size.height / 2,
+                           width: size.width, height: size.height)
+        if let remoteCard {
+            if remoteCard.frame != frame { remoteCard.setFrame(frame, display: true) }
+            return
+        }
+        let panel = LockPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.hidesOnDeactivate = false
+        panel.onEscape = { [weak coordinator] in coordinator?.hideApp() }
+        panel.onReturn = { [weak coordinator] in coordinator?.startScan() }
+        let state = CoverState()
+        state.showsControls = true
+        state.standalone = true
+        let host = NSHostingView(rootView: AppLockView(coordinator: coordinator, cover: state))
+        host.sizingOptions = []
+        panel.contentView = host
+        panel.setFrame(frame, display: true)
+        remoteCard = panel
+        EventLog.log("applock", "card shown on camera screen \(screen.localizedName)")
+        panel.orderFrontRegardless()
+        panel.makeKey()
     }
 
     private func makeCover(_ frame: NSRect) -> Cover {
@@ -253,6 +323,10 @@ final class CoverState {
     var showsControls = false
     /// Strict mode: nothing of the app shows through.
     var opaque = false
+    /// The card lives on another screen; say so on the covered window.
+    var pointsToCamera = false
+    /// This view is the card on the camera's screen, with no window behind it.
+    var standalone = false
 }
 
 private struct MenuCoverView: View {
@@ -281,11 +355,26 @@ struct AppLockView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                if cover.opaque {
+                if cover.standalone {
+                    Color.clear
+                } else if cover.opaque {
                     LinearGradient(colors: [Color(red: 0.09, green: 0.10, blue: 0.14), .black], startPoint: .top, endPoint: .bottom)
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 } else {
                     Color.black.opacity(0.28)
+                }
+                if cover.pointsToCamera, let app = coordinator.current {
+                    VStack(spacing: 10) {
+                        Image(systemName: "lock.fill").font(.system(size: 26))
+                        Text("\(app.name) заблокирован").font(.system(size: 15, weight: .bold))
+                        Text("Посмотри в камеру MacBook — проверка на его экране")
+                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(22)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black.opacity(0.72)))
+                    .foregroundStyle(.white)
+                    .padding(12)
                 }
                 if cover.showsControls, let app = coordinator.current {
                     card(app)
@@ -328,7 +417,7 @@ struct AppLockView: View {
         .foregroundStyle(.white)
         .padding(32)
         .frame(width: 380)
-        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.black.opacity(0.72)))
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.black.opacity(cover.standalone ? 0.94 : 0.72)))
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.09)))
     }
 
