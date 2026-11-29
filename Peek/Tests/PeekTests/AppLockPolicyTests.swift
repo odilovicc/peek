@@ -66,3 +66,18 @@ import Testing
         #expect(try JSONDecoder().decode(ProtectedApp.self, from: JSONEncoder().encode(app)) == app)
     }
 }
+
+@Suite struct ShortcutTests {
+    @Test func defaultsAreDistinctAndReadable() {
+        #expect(ShortcutAction.lockCurrent.standard.display == "⌃⌥L")
+        #expect(ShortcutAction.lockAll.standard.display == "⌃⌥⌘L")
+        #expect(ShortcutAction.lockCurrent.standard != ShortcutAction.lockAll.standard)
+    }
+
+    @Test func needsAStrongModifier() {
+        #expect(!Shortcut(keyCode: 37, modifiers: 0).isValid)          // bare L
+        #expect(!Shortcut(keyCode: 37, modifiers: 512).isValid)        // ⇧L
+        #expect(Shortcut(keyCode: 37, modifiers: 4096).isValid)        // ⌃L
+        #expect(!Shortcut(keyCode: 999, modifiers: 4096).isValid)      // unknown key
+    }
+}

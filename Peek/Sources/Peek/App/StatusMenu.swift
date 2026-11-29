@@ -8,16 +8,41 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let core: PeekCore
     private let onSetup: () -> Void
     private let onSettings: () -> Void
+    private let onLockApps: () -> Void
+    /// One-click lock button, shown while there is something to lock.
+    private var lockItem: NSStatusItem?
 
-    init(core: PeekCore, onSetup: @escaping () -> Void, onSettings: @escaping () -> Void) {
+    init(core: PeekCore, onSetup: @escaping () -> Void, onSettings: @escaping () -> Void,
+         onLockApps: @escaping () -> Void) {
         self.core = core
         self.onSetup = onSetup
         self.onSettings = onSettings
+        self.onLockApps = onLockApps
         super.init()
         item.button?.image = Brand.menuBarIcon
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        refreshLockButton()
+    }
+
+    func refreshLockButton() {
+        guard !AppLockStore.apps.isEmpty else {
+            if let lockItem { NSStatusBar.system.removeStatusItem(lockItem) }
+            lockItem = nil
+            return
+        }
+        guard lockItem == nil else { return }
+        let button = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        button.button?.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "Заблокировать приложения")
+        button.button?.toolTip = "Заблокировать приложения (\(ShortcutAction.lockAll.shortcut.display))"
+        button.button?.target = self
+        button.button?.action = #selector(lockApps)
+        lockItem = button
+    }
+
+    func refreshShortcuts() {
+        lockItem?.button?.toolTip = "Заблокировать приложения (\(ShortcutAction.lockAll.shortcut.display))"
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -31,6 +56,14 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         if core.vault.state == .missing {
             menu.addItem(action("Настроить Peek…", #selector(setup)))
+        }
+        if !AppLockStore.apps.isEmpty {
+            let shortcut = ShortcutAction.lockAll.shortcut
+            let name = Shortcut.keyNames[shortcut.keyCode] ?? ""
+            // Shows the configured combination; letters and digits only can be menu equivalents.
+            let lock = action("Заблокировать приложения", #selector(lockApps), key: name.count == 1 ? name.lowercased() : "")
+            lock.keyEquivalentModifierMask = shortcut.cocoaModifiers
+            menu.addItem(lock)
         }
         menu.addItem(action("Настройки…", #selector(settings), key: ","))
         menu.addItem(.separator())
@@ -57,5 +90,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func unlock() { Task { try? await core.vault.unlock() } }
     @objc private func setup() { onSetup() }
     @objc private func settings() { onSettings() }
+    @objc private func lockApps() { onLockApps() }
     @objc private func quit() { (NSApp.delegate as? AppDelegate)?.requestQuit(nil) }
 }

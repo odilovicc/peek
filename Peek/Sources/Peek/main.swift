@@ -10,6 +10,7 @@ final class AppController: NSObject, NSWindowDelegate {
     private var menu: StatusMenu?
     private var unlocker: UnlockCoordinator?
     private var appLock: AppLockCoordinator?
+    private let hotKeys = HotKeyCenter()
     private var onboarding: OnboardingModel?
     private var diagnosticsWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -17,15 +18,24 @@ final class AppController: NSObject, NSWindowDelegate {
     func start() {
         EventLog.log("app", "started · vault: \(core.vault.state) · liveness: \(PeekSettings.liveness.rawValue) · prompts: \(PeekSettings.unlocksSystemPrompts)")
         menu = StatusMenu(core: core, onSetup: { [weak self] in self?.showOnboarding() },
-                          onSettings: { [weak self] in self?.showSettings() })
+                          onSettings: { [weak self] in self?.showSettings() },
+                          onLockApps: { [weak self] in self?.appLock?.lockNow() })
         let unlocker = UnlockCoordinator(core: core, island: island)
         unlocker.onLock = { [weak self] in self?.onboarding?.cancel() }
         unlocker.start()
         self.unlocker = unlocker
 
         let appLock = AppLockCoordinator(core: core)
+        appLock.onLockedInBackground = { [weak self] in self?.confirmLocked() }
         appLock.start()
         self.appLock = appLock
+        hotKeys.onAction = { [weak self] action in
+            switch action {
+            case .lockCurrent: self?.lockCurrentApp()
+            case .lockAll: self?.appLock?.lockNow()
+            }
+        }
+        registerHotKeys()
 
         LoginItem.enableOnFirstInstalledLaunch()
         EventLog.log("app", "path: \(Bundle.main.bundlePath) · login item: \(LoginItem.statusDescription) · camera: \(Permissions.camera) · accessibility: \(Permissions.accessibility)")
@@ -60,7 +70,15 @@ final class AppController: NSObject, NSWindowDelegate {
             let model = SettingsModel(core: core)
             model.onSetup = { [weak self] in self?.showOnboarding() }
             model.onDiagnostics = { [weak self] in self?.showDiagnostics() }
-            model.onProtectionChanged = { [weak self] in self?.appLock?.protectionChanged() }
+            model.onProtectionChanged = { [weak self] in
+                self?.appLock?.protectionChanged()
+                self?.menu?.refreshLockButton()
+            }
+            model.onLockApps = { [weak self] in self?.appLock?.lockNow() }
+            model.onRecordingShortcut = { [weak self] recording in
+                if recording { self?.hotKeys.unregister() } else { self?.registerHotKeys() }
+            }
+            model.onShortcutsChanged = { [weak self] in self?.menu?.refreshShortcuts() }
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
@@ -86,6 +104,31 @@ final class AppController: NSObject, NSWindowDelegate {
     /// Reopening Peek: setup on first run, otherwise the settings window.
     func reopen() {
         if core.vault.state == .missing { showOnboarding() } else { showSettings() }
+    }
+
+    /// Short island message after a manual lock when no protected window was in front.
+    private func confirmLocked() { showToast(LockedToast()) }
+
+    private func lockCurrentApp() {
+        guard let name = appLock?.lockCurrent() else { return }
+        showToast(LockedToast(text: "\(name) не в списке защиты", icon: "lock.open"))
+    }
+
+    private func registerHotKeys() {
+        for action in hotKeys.register() {
+            EventLog.log("app", "hotkey \(action.shortcut.display) could not be registered")
+        }
+    }
+
+    private func showToast(_ toast: LockedToast) {
+        guard onboarding == nil, unlocker?.phase == .hidden else { return }
+        let top = NotchGeometry.preferred().contentTopPadding
+        island.present(toast, size: CGSize(width: 360, height: 56 + top),
+                       canvas: CGSize(width: 580, height: 200), takesKeyFocus: false)
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            if unlocker?.phase == .hidden, onboarding == nil { island.dismiss() }
+        }
     }
 
     func showDiagnostics() {

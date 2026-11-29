@@ -114,6 +114,10 @@ struct AppsPage: View {
         VStack(spacing: 16) {
             HStack(alignment: .bottom) {
                 PageTitle(title: "Приложения", subtitle: "Открываются только по лицу. 3 чужие попытки — блокировка на минуту.")
+                Button { model.onLockApps() } label: { Label("Заблокировать", systemImage: "lock.fill") }
+                    .buttonStyle(PillButtonStyle())
+                    .disabled(model.protectedApps.isEmpty)
+                    .help("Также: значок замка в меню-баре и \(model.shortcuts[.lockAll]?.display ?? "")")
                 Button { model.addApps() } label: { Label("Добавить", systemImage: "plus") }
                     .buttonStyle(PillButtonStyle(kind: .primary))
             }
@@ -151,6 +155,13 @@ struct AppsPage: View {
                 }
             }
             .appear(1)
+            Card(title: "Горячие клавиши", subtitle: "Работают из любого приложения. Нажми на сочетание, чтобы изменить; Esc — отмена.") {
+                ForEach(ShortcutAction.allCases, id: \.self) { action in
+                    SettingRow(title: action.title) { ShortcutRecorder(model: model, action: action) }
+                    if action != ShortcutAction.allCases.last { Divider() }
+                }
+            }
+            .appear(2)
             Card(title: "Повторный запрос") {
                 SettingRow(title: "Спрашивать снова после паузы", detail: "Блокировка экрана всегда сбрасывает доступ.") {
                     Segmented(options: [(1, "1 мин"), (5, "5 мин"), (15, "15 мин")],
@@ -257,6 +268,13 @@ struct GeneralPage: View {
 struct ActivityPage: View {
     let model: SettingsModel
     @State private var raw = false
+    @State private var period = ActivityPeriod.today
+    @State private var category = ActivityCategory.everything
+    @State private var page = 0
+
+    /// Rows per page and the fixed height of the list, so the page itself never needs scrolling.
+    private static let pageSize = 8
+    private static let listHeight: CGFloat = 384
 
     var body: some View {
         VStack(spacing: 16) {
@@ -269,19 +287,59 @@ struct ActivityPage: View {
             }
             .appear(0)
             Card {
-                if raw {
-                    LazyVStack(alignment: .leading, spacing: 5) {
-                        ForEach(Array(model.journal.enumerated()), id: \.offset) { _, line in
-                            Text(line).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.ink)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    Button("Открыть файл") { model.revealJournal() }.buttonStyle(PillButtonStyle())
-                } else {
-                    ActivityList(items: Array(model.activity.prefix(100)))
-                }
+                if raw { journal } else { feed }
             }
             .appear(1)
+        }
+    }
+
+    @ViewBuilder private var feed: some View {
+        let items = Activity.filter(model.activity, period: period, category: category)
+        let pages = Activity.pageCount(items.count, size: Self.pageSize)
+        let current = min(page, pages - 1)
+
+        HStack(spacing: 12) {
+            Segmented(options: ActivityPeriod.allCases.map { ($0, $0.title) }, selection: period) { period = $0; page = 0 }
+                .frame(width: 250)
+            Spacer()
+            Segmented(options: ActivityCategory.allCases.map { ($0, $0.title) }, selection: category) { category = $0; page = 0 }
+                .frame(width: 230)
+        }
+        // Fixed height; it only scrolls in the rare case of many day headers on one page.
+        ScrollView {
+            ActivityList(items: Activity.page(items, current, size: Self.pageSize))
+                .animation(Theme.spring, value: current)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: Self.listHeight)
+        HStack(spacing: 10) {
+            Text("Всего: \(items.count)").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+            Spacer()
+            Button { page = current - 1 } label: { Image(systemName: "chevron.left") }
+                .buttonStyle(PillButtonStyle()).disabled(current == 0)
+            Text("\(current + 1) из \(pages)")
+                .font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.ink)
+                .frame(minWidth: 64)
+            Button { page = current + 1 } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(PillButtonStyle()).disabled(current >= pages - 1)
+        }
+    }
+
+    @ViewBuilder private var journal: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(model.journal.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .frame(height: Self.listHeight + 46)
+        HStack {
+            Text("Последние \(model.journal.count) строк").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+            Spacer()
+            Button("Открыть файл") { model.revealJournal() }.buttonStyle(PillButtonStyle())
         }
     }
 }

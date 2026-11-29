@@ -55,3 +55,39 @@ import Testing
         #expect(items[0].detail == "Telegram (Touch ID)")
     }
 }
+
+@Suite struct ActivityPagingTests {
+    private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 12))!
+
+    private func item(_ id: Int, _ kind: ActivityItem.Kind, hoursAgo: Double) -> ActivityItem {
+        ActivityItem(id: id, date: now.addingTimeInterval(-hoursAgo * 3600), kind: kind, title: "", detail: "")
+    }
+
+    private var items: [ActivityItem] {
+        [item(1, .unlock, hoursAgo: 1), item(2, .rejected, hoursAgo: 2), item(3, .spoof, hoursAgo: 30),
+         item(4, .session, hoursAgo: 3), item(5, .appUnlock, hoursAgo: 24 * 10)]
+    }
+
+    @Test func filtersByPeriodAndCategory() {
+        func ids(_ p: ActivityPeriod, _ c: ActivityCategory) -> [Int] {
+            Activity.filter(items, period: p, category: c, now: now).map(\.id)
+        }
+        #expect(ids(.today, .everything) == [1, 2, 4])
+        #expect(ids(.week, .refusals) == [2, 3])
+        #expect(ids(.all, .entries) == [1, 5])
+    }
+
+    @Test func pagesAreClamped() {
+        let many = (0..<19).map { item($0, .unlock, hoursAgo: 0) }
+        #expect(Activity.pageCount(19, size: 8) == 3)
+        #expect(Activity.pageCount(0, size: 8) == 1)
+        #expect(Activity.page(many, 2, size: 8).map(\.id) == [16, 17, 18])
+        #expect(Activity.page(many, 99, size: 8).map(\.id) == [16, 17, 18])
+        #expect(Activity.page([], 0, size: 8).isEmpty)
+    }
+
+    @Test func badgeCountsOnlyUnseenRefusalsOfToday() {
+        #expect(Activity.unseenRefusals(items, seenAt: .distantPast, now: now) == 1)
+        #expect(Activity.unseenRefusals(items, seenAt: now, now: now) == 0)
+    }
+}

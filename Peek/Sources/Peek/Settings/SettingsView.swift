@@ -93,7 +93,12 @@ struct SettingsView: View {
             // Don't let the search field grab focus when the window opens.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSApp.keyWindow?.makeFirstResponder(nil) }
         }
-        .onChange(of: section) { _, _ in model.clearMessage(); model.refresh(); model.loadJournal() }
+        .onChange(of: section) { old, new in
+            model.clearMessage()
+            model.refresh()
+            model.loadJournal()
+            if old == .journal || new == .journal { model.markActivitySeen() }
+        }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
             model.refresh()
             model.loadJournal()
@@ -148,14 +153,14 @@ struct SettingsView: View {
 
     private func navRow(_ item: SettingsSection) -> some View {
         let selected = item == section
-        let rejected = model.stats.rejectedToday
+        let unseen = Activity.unseenRefusals(model.activity, seenAt: model.activitySeenAt)
         return Button { go(item) } label: {
             HStack(spacing: 10) {
                 Image(systemName: item.icon).frame(width: 18)
                 Text(item.title)
                 Spacer()
-                if item == .journal, rejected > 0 {
-                    Text("\(rejected)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+                if item == .journal, unseen > 0 {
+                    Text(unseen > 9 ? "9+" : "\(unseen)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(RoundedRectangle(cornerRadius: 5).fill(Theme.card))
                         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.border))

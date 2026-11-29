@@ -100,7 +100,7 @@ struct AlertsPage: View {
         if case .failed(let message) = alerts.pairing {
             Text(message).font(.system(size: 12)).foregroundStyle(Theme.red)
         }
-        Text("Токен хранится в Связке ключей и никуда, кроме Telegram, не отправляется.")
+        Text("Токен хранится зашифрованным на этом Mac и никуда, кроме Telegram, не отправляется.")
             .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
     }
 }

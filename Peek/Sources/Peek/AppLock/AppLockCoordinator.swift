@@ -15,6 +15,8 @@ import Observation
 @Observable
 final class AppLockCoordinator {
     enum Phase: Equatable {
+        /// Locked by hand: waits for a click, so the owner sitting there isn't recognised at once.
+        case armed
         case scanning(String)
         case success
         case failed(String)
@@ -26,6 +28,8 @@ final class AppLockCoordinator {
     private(set) var current: ProtectedApp?
     private(set) var attemptsLeft = 3
     private(set) var failureCount = 0
+    /// Reports a manual lock that had no window to cover, so the app can confirm it on screen.
+    var onLockedInBackground: (() -> Void)?
 
     private let core: PeekCore
     private let monitor = LockMonitor()
@@ -77,6 +81,35 @@ final class AppLockCoordinator {
         if let current, !AppLockStore.apps.contains(current) { dismiss() }
         hideExpiredBackgroundApps()
         checkFrontmost()
+    }
+
+    // MARK: Manual lock
+
+    /// Menu-bar lock button, ⌃⌥⌘L, or the buttons in Peek: every protected app locks now.
+    func lockNow() {
+        guard !AppLockStore.apps.isEmpty, !authenticating, !LockMonitor.isScreenLocked() else { return }
+        for key in states.keys { policy.revoke(&states[key]!) }
+        EventLog.log("applock", "manual lock")
+        PeekSettings.haptic(.levelChange)
+        if let front = NSWorkspace.shared.frontmostApplication, let entry = protected(front) {
+            lock(front, entry, armed: true)
+        } else {
+            onLockedInBackground?()
+        }
+        hideExpiredBackgroundApps()
+    }
+
+    /// Locks only the app in front, if it is on the list. Returns its name when it isn't.
+    @discardableResult
+    func lockCurrent() -> String? {
+        guard !AppLockStore.apps.isEmpty, !authenticating, !LockMonitor.isScreenLocked(),
+              let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        guard let entry = protected(front) else { return front.localizedName ?? "Это приложение" }
+        if states[entry.bundleID] != nil { policy.revoke(&states[entry.bundleID]!) }
+        EventLog.log("applock", "manual lock \(entry.name)")
+        PeekSettings.haptic(.levelChange)
+        lock(front, entry, armed: true)
+        return nil
     }
 
     // MARK: Workspace events
@@ -151,7 +184,7 @@ final class AppLockCoordinator {
 
     // MARK: Lock overlay
 
-    private func lock(_ app: NSRunningApplication, _ entry: ProtectedApp) {
+    private func lock(_ app: NSRunningApplication, _ entry: ProtectedApp, armed: Bool = false) {
         if current == entry { return }
         dismiss()
         current = entry
@@ -165,6 +198,8 @@ final class AppLockCoordinator {
         attemptsLeft = policy.attemptsLeft(state)
         if policy.lockoutRemaining(state, now: Date()) > 0 {
             startLockoutCountdown(state.lockedOutUntil!)
+        } else if armed {
+            phase = .armed
         } else {
             startScan()
         }

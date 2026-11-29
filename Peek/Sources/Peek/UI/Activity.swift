@@ -107,3 +107,64 @@ enum Activity {
         return stats
     }
 }
+
+/// Filtering, paging and the sidebar badge of the activity screen.
+enum ActivityPeriod: CaseIterable {
+    case today, week, all
+
+    var title: String {
+        switch self {
+        case .today: return "Сегодня"
+        case .week: return "7 дней"
+        case .all: return "Всё"
+        }
+    }
+}
+
+enum ActivityCategory: CaseIterable {
+    case everything, entries, refusals
+
+    var title: String {
+        switch self {
+        case .everything: return "Все"
+        case .entries: return "Входы"
+        case .refusals: return "Отказы"
+        }
+    }
+
+    func includes(_ kind: ActivityItem.Kind) -> Bool {
+        switch self {
+        case .everything: return true
+        case .entries: return kind == .unlock || kind == .appUnlock || kind == .prompt
+        case .refusals: return kind == .rejected || kind == .spoof
+        }
+    }
+}
+
+extension Activity {
+    static func filter(_ items: [ActivityItem], period: ActivityPeriod, category: ActivityCategory,
+                       now: Date = Date(), calendar: Calendar = .current) -> [ActivityItem] {
+        let weekStart = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)) ?? now
+        return items.filter { item in
+            guard category.includes(item.kind) else { return false }
+            switch period {
+            case .today: return calendar.isDate(item.date, inSameDayAs: now)
+            case .week: return item.date >= weekStart
+            case .all: return true
+            }
+        }
+    }
+
+    static func pageCount(_ total: Int, size: Int) -> Int { max((total + size - 1) / size, 1) }
+
+    /// `page` is zero-based and clamped, so a shrinking list never leaves an empty page.
+    static func page(_ items: [ActivityItem], _ page: Int, size: Int) -> [ActivityItem] {
+        let index = min(max(page, 0), pageCount(items.count, size: size) - 1)
+        return Array(items.dropFirst(index * size).prefix(size))
+    }
+
+    /// Refusals from today that happened after the activity screen was last looked at.
+    static func unseenRefusals(_ items: [ActivityItem], seenAt: Date, now: Date = Date(), calendar: Calendar = .current) -> Int {
+        filter(items, period: .today, category: .refusals, now: now, calendar: calendar).filter { $0.date > seenAt }.count
+    }
+}

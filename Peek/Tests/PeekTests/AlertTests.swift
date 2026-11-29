@@ -88,7 +88,7 @@ import Testing
     }
 
     @Test func tokenFormatIsChecked() {
-        #expect(TelegramClient.isPlausibleToken("123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawx"))
+        #expect(TelegramClient.isPlausibleToken("123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
         #expect(!TelegramClient.isPlausibleToken("123456789"))
         #expect(!TelegramClient.isPlausibleToken("123456789:abc/../getMe?x=aaaaaaaaaaaaaaaaaaaaaa"))
     }
@@ -107,5 +107,20 @@ import Testing
         #expect(caption.contains("подделка"))
         #expect(caption.contains("Приложение Telegram"))
         #expect(caption.contains("Попыток с прошлого сообщения: 3"))
+    }
+}
+
+@Suite struct SecretStoreTests {
+    @Test func roundTripsEncryptedAndDeletes() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("peek-secrets-\(UUID().uuidString)")
+        let key = SymmetricKey(size: .bits256)
+        let store = SecretStore(directory: dir, key: key)
+        store.set(Data("123456:TOKEN".utf8), for: "telegram-token")
+        #expect(SecretStore(directory: dir, key: key).data("telegram-token") == Data("123456:TOKEN".utf8))
+        let raw = try Data(contentsOf: dir.appendingPathComponent("telegram-token.enc"))
+        #expect(raw.range(of: Data("TOKEN".utf8)) == nil)
+        #expect(SecretStore(directory: dir, key: SymmetricKey(size: .bits256)).data("telegram-token") == nil)
+        store.set(nil, for: "telegram-token")
+        #expect(store.data("telegram-token") == nil)
     }
 }

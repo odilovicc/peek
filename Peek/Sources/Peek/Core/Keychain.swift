@@ -1,6 +1,5 @@
-// Small secrets that must be readable without Touch ID (alerts have to work while the Peek
-// session is closed): the Telegram bot token and the key encrypting the attempts journal.
-// The item's access list is bound to Peek's code signature.
+// Only used to move secrets saved by v0.8 out of the login Keychain (see SecretStore). macOS
+// may ask for the password one last time while this reads them.
 
 import Foundation
 import Security
@@ -8,25 +7,22 @@ import Security
 enum Keychain {
     private static let service = "dev.peek.app"
 
-    static func data(_ account: String) -> Data? { read(account).data }
-
-    /// `status` tells "no such item" (errSecItemNotFound) apart from "not allowed to read it".
-    static func read(_ account: String) -> (data: Data?, status: OSStatus) {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account, kSecReturnData as String: true]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        return (status == errSecSuccess ? result as? Data : nil, status)
+    private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
 
-    @discardableResult
-    static func set(_ data: Data?, for account: String) -> Bool {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                    kSecAttrAccount as String: account]
-        guard let data else { return SecItemDelete(query as CFDictionary) == errSecSuccess }
-        let update = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status != errSecItemNotFound { return status == errSecSuccess }
-        return SecItemAdd(query.merging(update) { _, new in new } as CFDictionary, nil) == errSecSuccess
+    /// Asks only whether the item is there — never shows a prompt.
+    static func contains(_ account: String) -> Bool {
+        SecItemCopyMatching(query(account) as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Returns the item and removes it from the Keychain. Nil if absent or access was refused.
+    static func take(_ account: String) -> Data? {
+        var result: CFTypeRef?
+        var read = query(account)
+        read[kSecReturnData as String] = true
+        guard SecItemCopyMatching(read as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        SecItemDelete(query(account) as CFDictionary)
+        return data
     }
 }

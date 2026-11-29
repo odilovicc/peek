@@ -34,6 +34,7 @@ final class AlertCenter {
     }
 
     private let store: IntruderStore
+    private let secrets: SecretStore?
     private var token: String?
     private var chatID: Int64?
     private var lastSentAt = Date.distantPast
@@ -42,22 +43,30 @@ final class AlertCenter {
     private let network = NWPathMonitor()
 
     init() {
-        // Read both secrets once at launch, so nothing touches the Keychain at the lock screen.
-        let keyData: Data
-        let stored = Keychain.read("attempts-key")
-        if let existing = stored.data {
-            keyData = existing
-            EventLog.log("alert", "attempts key loaded")
-        } else {
-            keyData = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-            // Only create it when it really doesn't exist — never overwrite a key we merely failed to read.
-            if stored.status == errSecItemNotFound { Keychain.set(keyData, for: "attempts-key") }
-            EventLog.log("alert", "attempts key \(stored.status == errSecItemNotFound ? "created" : "unreadable (status \(stored.status))")")
+        // Read both secrets once at launch; nothing here ever shows a prompt.
+        let secrets = SecretStore.openDefault()
+        self.secrets = secrets
+        // One-time move of what v0.8 left in the login Keychain.
+        if !UserDefaults.standard.bool(forKey: "Peek.secretsMigrated"), let secrets {
+            for name in ["attempts-key", "telegram-token"] where secrets.data(name) == nil {
+                if let old = Keychain.take(name) {
+                    secrets.set(old, for: name)
+                    EventLog.log("alert", "moved \(name) out of the Keychain")
+                }
+            }
+            // If access was refused the items are still there: try again on the next launch.
+            let done = !Keychain.contains("attempts-key") && !Keychain.contains("telegram-token")
+            UserDefaults.standard.set(done, forKey: "Peek.secretsMigrated")
         }
+        let keyData = secrets?.data("attempts-key") ?? {
+            let fresh = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+            if !Keychain.contains("attempts-key") { secrets?.set(fresh, for: "attempts-key") }
+            return fresh
+        }()
         store = IntruderStore(directory: Vault.defaultDirectory.appendingPathComponent("attempts", isDirectory: true),
                               key: SymmetricKey(data: keyData))
         records = store.records
-        token = Keychain.data("telegram-token").map { String(decoding: $0, as: UTF8.self) }
+        token = secrets?.data("telegram-token").map { String(decoding: $0, as: UTF8.self) }
         chatID = (UserDefaults.standard.object(forKey: "Peek.telegramChat") as? NSNumber)?.int64Value
         if token != nil, chatID != nil {
             pairing = .connected(botUsername: UserDefaults.standard.string(forKey: "Peek.telegramBot") ?? "бот")
@@ -159,7 +168,7 @@ final class AlertCenter {
     private func finishPairing(token: String, chat: Int64, bot: String) {
         self.token = token
         chatID = chat
-        Keychain.set(Data(token.utf8), for: "telegram-token")
+        secrets?.set(Data(token.utf8), for: "telegram-token")
         UserDefaults.standard.set(NSNumber(value: chat), forKey: "Peek.telegramChat")
         UserDefaults.standard.set(bot, forKey: "Peek.telegramBot")
         pairing = .connected(botUsername: bot)
@@ -178,7 +187,7 @@ final class AlertCenter {
         deliveryTask = nil
         token = nil
         chatID = nil
-        Keychain.set(nil, for: "telegram-token")
+        secrets?.set(nil, for: "telegram-token")
         UserDefaults.standard.removeObject(forKey: "Peek.telegramChat")
         UserDefaults.standard.removeObject(forKey: "Peek.telegramBot")
         pairing = .notConnected

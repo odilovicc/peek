@@ -21,6 +21,10 @@ final class SettingsModel {
     var onSetup: () -> Void = {}
     var onDiagnostics: () -> Void = {}
     var onProtectionChanged: () -> Void = {}
+    var onLockApps: () -> Void = {}
+    var onRecordingShortcut: (Bool) -> Void = { _ in }
+    var onShortcutsChanged: () -> Void = {}
+    private(set) var shortcuts = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.shortcut) })
     private(set) var protectedApps = AppLockStore.apps
     private(set) var relockMinutes = AppLockStore.relockMinutes
 
@@ -46,6 +50,8 @@ final class SettingsModel {
     private(set) var journal: [String] = []
     private(set) var activity: [ActivityItem] = []
     private(set) var stats = ActivityStats()
+    /// When the activity screen was last open — the sidebar badge counts only newer refusals.
+    private(set) var activitySeenAt = UserDefaults.standard.object(forKey: "Peek.activitySeenAt") as? Date ?? .distantPast
     /// Result line under the current page ("Пароль сохранён", errors…).
     private(set) var message: String?
 
@@ -182,6 +188,20 @@ final class SettingsModel {
         }
     }
 
+    // MARK: Shortcuts
+
+    func setShortcut(_ shortcut: Shortcut, for action: ShortcutAction) {
+        if let other = shortcuts.first(where: { $0.key != action && $0.value == shortcut })?.key {
+            message = "❌ \(shortcut.display) уже занято: «\(other.title)»"
+            return
+        }
+        action.shortcut = shortcut
+        shortcuts[action] = shortcut
+        onShortcutsChanged()
+        onRecordingShortcut(false)   // re-register with the new combination
+        EventLog.log("settings", "shortcut \(action.rawValue) → \(shortcut.display)")
+    }
+
     // MARK: App lock
 
     func addApps() {
@@ -264,6 +284,11 @@ final class SettingsModel {
         journal = text.split(separator: "\n").suffix(300).reversed().map(String.init)
         let items = Activity.items(from: text)
         if items != activity { withAnimation(Theme.spring) { activity = items; stats = Activity.stats(from: text) } }
+    }
+
+    func markActivitySeen() {
+        activitySeenAt = Date()
+        UserDefaults.standard.set(activitySeenAt, forKey: "Peek.activitySeenAt")
     }
 
     func revealJournal() { NSWorkspace.shared.open(EventLog.url) }

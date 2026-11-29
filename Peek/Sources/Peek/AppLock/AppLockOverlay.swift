@@ -195,7 +195,7 @@ final class AppLockOverlay {
         syncMenuCovers()
         var windows = appWindows()
         if windows.isEmpty, let screen = NSScreen.main {
-            let size = NSSize(width: 420, height: 480)
+            let size = NSSize(width: LockCard.size.width + 40, height: LockCard.size.height + 40)
             windows[Self.placeholderID] = NSRect(x: screen.frame.midX - size.width / 2,
                                                  y: screen.frame.midY - size.height / 2,
                                                  width: size.width, height: size.height)
@@ -241,7 +241,7 @@ final class AppLockOverlay {
     }
 
     private func showRemoteCard(on screen: NSScreen) {
-        let size = NSSize(width: 420, height: 480)
+        let size = NSSize(width: LockCard.size.width + 40, height: LockCard.size.height + 40)
         let frame = NSRect(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.midY - size.height / 2,
                            width: size.width, height: size.height)
         if let remoteCard {
@@ -379,7 +379,7 @@ struct AppLockView: View {
                 if cover.showsControls, let app = coordinator.current {
                     card(app)
                         // Small windows get a scaled-down card instead of a clipped one.
-                        .scaleEffect(min(1, (proxy.size.width - 20) / 380, (proxy.size.height - 20) / 430))
+                        .scaleEffect(min(1, (proxy.size.width - 20) / LockCard.size.width, (proxy.size.height - 20) / LockCard.size.height))
                         .offset(x: shake)
                         .scaleEffect(shown ? 1 : 0.94)
                         .opacity(shown ? 1 : 0)
@@ -394,73 +394,10 @@ struct AppLockView: View {
     }
 
     private func card(_ app: ProtectedApp) -> some View {
-        VStack(spacing: 18) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
-                .resizable().frame(width: 72, height: 72)
-            VStack(spacing: 4) {
-                Text(app.name).font(.system(size: 20, weight: .bold))
-                Text("Приложение защищено Peek").font(.system(size: 12.5)).foregroundStyle(.secondary)
-            }
-            FaceGlyph(state: glyph, size: 54).frame(height: 76)
-            status.frame(minHeight: 44)
-            HStack(spacing: 10) {
-                if case .lockedOut = coordinator.phase {} else {
-                    if case .failed = coordinator.phase {
-                        Button("Повторить") { coordinator.startScan() }.buttonStyle(IslandButtonStyle())
-                    }
-                    Button { coordinator.useTouchID() } label: { Label("Touch ID", systemImage: "touchid") }
-                        .buttonStyle(IslandButtonStyle(prominent: false))
-                }
-                Button("Скрыть приложение") { coordinator.hideApp() }.buttonStyle(IslandButtonStyle(prominent: false))
-            }
-        }
-        .foregroundStyle(.white)
-        .padding(32)
-        .frame(width: 380)
-        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.black.opacity(cover.standalone ? 0.94 : 0.72)))
-        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.09)))
-    }
-
-    private var glyph: FaceGlyph.State {
-        switch coordinator.phase {
-        case .scanning: return .scanning
-        case .success: return .success
-        case .failed, .lockedOut: return .failure
-        case .needsTouchID: return .idle
-        }
-    }
-
-    @ViewBuilder private var status: some View {
-        switch coordinator.phase {
-        case .scanning(let hint):
-            Text(hint).font(.system(size: 14, weight: .semibold))
-        case .success:
-            Text("Открыто").font(.system(size: 14, weight: .semibold)).foregroundStyle(IslandPalette.green)
-        case .failed(let message):
-            VStack(spacing: 6) {
-                Text(message).font(.system(size: 14, weight: .semibold)).foregroundStyle(.orange)
-                attempts
-            }
-        case .needsTouchID(let reason):
-            Text(reason).font(.system(size: 13)).foregroundStyle(.orange).multilineTextAlignment(.center)
-        case .lockedOut(let until):
-            VStack(spacing: 4) {
-                Text("3 неудачные попытки").font(.system(size: 13)).foregroundStyle(IslandPalette.secondary)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("Заблокировано ещё \(max(Int(until.timeIntervalSince(context.date).rounded(.up)), 0)) с")
-                        .font(.system(size: 17, weight: .bold)).monospacedDigit().foregroundStyle(.red)
-                }
-            }
-        }
-    }
-
-    private var attempts: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<3, id: \.self) { i in
-                Circle().fill(i < coordinator.attemptsLeft ? Color.white.opacity(0.8) : Color.red).frame(width: 7, height: 7)
-            }
-        }
-        .help("Осталось попыток")
+        LockCard(name: app.name, icon: NSWorkspace.shared.icon(forFile: app.path), phase: coordinator.phase,
+                 attemptsLeft: coordinator.attemptsLeft, solid: cover.standalone,
+                 unlock: { coordinator.startScan() }, touchID: { coordinator.useTouchID() },
+                 hide: { coordinator.hideApp() })
     }
 
     private func playShake() {
