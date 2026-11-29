@@ -158,7 +158,7 @@ final class AppLockCoordinator {
         runningApp = app
         EventLog.log("applock", "locked \(entry.name)")
         let overlay = AppLockOverlay(coordinator: self)
-        overlay.show(pid: app.processIdentifier)
+        overlay.show(pid: app.processIdentifier, fullCover: entry.fullCover)
         self.overlay = overlay
 
         let state = states[entry.bundleID] ?? .init()

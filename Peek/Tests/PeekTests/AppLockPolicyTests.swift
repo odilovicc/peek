@@ -53,3 +53,16 @@ import Testing
         #expect(!FaceScan.Outcome.weakTurn.isIntrusion)
     }
 }
+
+@Suite struct ProtectedAppTests {
+    @Test func entriesSavedBeforeStrictModeStillLoad() throws {
+        let old = Data(#"[{"bundleID":"a.b","name":"A","path":"/Applications/A.app"}]"#.utf8)
+        let apps = try JSONDecoder().decode([ProtectedApp].self, from: old)
+        #expect(apps == [ProtectedApp(bundleID: "a.b", name: "A", path: "/Applications/A.app", fullCover: false)])
+    }
+
+    @Test func strictModeRoundTrips() throws {
+        let app = ProtectedApp(bundleID: "a.b", name: "A", path: "/A.app", fullCover: true)
+        #expect(try JSONDecoder().decode(ProtectedApp.self, from: JSONEncoder().encode(app)) == app)
+    }
+}

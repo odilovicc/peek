@@ -40,6 +40,11 @@ final class AppLockOverlay {
     private var covers: [CGWindowID: Cover] = [:]
     private var primaryID: CGWindowID?
     private var pid: pid_t = 0
+    private var fullCover = false
+    /// Strict mode: panels over the app's menus in the menu bar.
+    private var menuCovers: [LockPanel] = []
+    private var menuFrames: [NSRect] = []
+    private var ticksUntilMenuRefresh = 0
     private var timer: Timer?
     private let coordinator: AppLockCoordinator
     /// Key used for the stand-alone card when the app has no visible window yet.
@@ -47,8 +52,9 @@ final class AppLockOverlay {
 
     init(coordinator: AppLockCoordinator) { self.coordinator = coordinator }
 
-    func show(pid: pid_t) {
+    func show(pid: pid_t, fullCover: Bool) {
         self.pid = pid
+        self.fullCover = fullCover
         sync()
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sync() }
@@ -67,7 +73,9 @@ final class AppLockOverlay {
     func close() {
         timer?.invalidate()
         timer = nil
-        let closing = covers.values.map(\.panel)
+        let closing = covers.values.map(\.panel) + menuCovers
+        menuCovers = []
+        menuFrames = []
         covers = [:]
         primaryID = nil
         NSAnimationContext.runAnimationGroup({ context in
@@ -99,7 +107,72 @@ final class AppLockOverlay {
         return result
     }
 
+    // MARK: Menu bar (strict mode)
+
+    /// Where the app's own menus are: from just after the Apple menu to the last menu. The Apple
+    /// menu, the clock and status icons stay usable. Falls back to the whole bar if unknown.
+    private func menuBarFrames() -> [NSRect] {
+        guard let primary = NSScreen.screens.first else { return [] }
+        return NSScreen.screens.compactMap { screen -> NSRect? in
+            let height = screen.frame.maxY - screen.visibleFrame.maxY
+            guard height > 10 else { return nil }   // no menu bar here (full screen / hidden)
+            let bar = NSRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)
+            guard screen == primary, let menus = appMenusRect() else { return bar }
+            return NSRect(x: menus.minX, y: bar.minY, width: min(menus.width + 8, bar.maxX - menus.minX), height: height)
+        }
+    }
+
+    /// Horizontal extent of the app's menus (CoreGraphics x matches AppKit x), via Accessibility.
+    private func appMenusRect() -> CGRect? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        guard let bar = attribute(app, kAXMenuBarAttribute),
+              let items = attribute(bar as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement], items.count > 1 else { return nil }
+        let rects = items.dropFirst().compactMap { item -> CGRect? in
+            guard let p = attribute(item, kAXPositionAttribute), let s = attribute(item, kAXSizeAttribute) else { return nil }
+            var point = CGPoint.zero, size = CGSize.zero
+            AXValueGetValue(p as! AXValue, .cgPoint, &point)
+            AXValueGetValue(s as! AXValue, .cgSize, &size)
+            return size.width > 0 ? CGRect(origin: point, size: size) : nil
+        }
+        guard let first = rects.first else { return nil }
+        return rects.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    private func syncMenuCovers() {
+        guard fullCover else { return }
+        ticksUntilMenuRefresh -= 1
+        guard ticksUntilMenuRefresh < 0 else { return }
+        ticksUntilMenuRefresh = 15   // twice a second is plenty and keeps AX traffic low
+        let frames = menuBarFrames()
+        guard frames != menuFrames else { return }
+        menuFrames = frames
+        menuCovers.forEach { $0.orderOut(nil) }
+        menuCovers = frames.map { frame in
+            let panel = LockPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = false
+            panel.isMovable = false
+            panel.hidesOnDeactivate = false
+            panel.onEscape = { [weak coordinator] in coordinator?.hideApp() }
+            let host = NSHostingView(rootView: MenuCoverView())
+            host.sizingOptions = []
+            panel.contentView = host
+            panel.setFrame(frame, display: true)
+            panel.orderFrontRegardless()
+            return panel
+        }
+    }
+
     private func sync() {
+        syncMenuCovers()
         var windows = appWindows()
         if windows.isEmpty, let screen = NSScreen.main {
             let size = NSSize(width: 420, height: 480)
@@ -149,6 +222,7 @@ final class AppLockOverlay {
         blur.maskImage = Self.roundedMask(radius: 11)
 
         let state = CoverState()
+        state.opaque = fullCover
         let host = NSHostingView(rootView: AppLockView(coordinator: coordinator, cover: state))
         host.sizingOptions = []   // the panel follows the app window, never the content
         host.frame = blur.bounds
@@ -177,6 +251,25 @@ final class AppLockOverlay {
 @Observable
 final class CoverState {
     var showsControls = false
+    /// Strict mode: nothing of the app shows through.
+    var opaque = false
+}
+
+private struct MenuCoverView: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "lock.fill")
+            Text("Меню заблокировано Peek")
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11.5, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.75))
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(red: 0.07, green: 0.08, blue: 0.11))
+        .ignoresSafeArea()
+    }
 }
 
 struct AppLockView: View {
@@ -188,7 +281,12 @@ struct AppLockView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                Color.black.opacity(0.28)
+                if cover.opaque {
+                    LinearGradient(colors: [Color(red: 0.09, green: 0.10, blue: 0.14), .black], startPoint: .top, endPoint: .bottom)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                } else {
+                    Color.black.opacity(0.28)
+                }
                 if cover.showsControls, let app = coordinator.current {
                     card(app)
                         // Small windows get a scaled-down card instead of a clipped one.

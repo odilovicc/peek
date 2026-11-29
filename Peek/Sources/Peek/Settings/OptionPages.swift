@@ -132,13 +132,16 @@ struct AppsPage: View {
                                     Text(app.bundleID).font(.system(size: 11)).foregroundStyle(Theme.muted)
                                 }
                                 Spacer()
-                                Tag(text: "Защищено", color: Theme.green)
+                                Text("Строгий режим").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                                Toggle("", isOn: Binding(get: { app.fullCover }, set: { model.setFullCover(app, $0) }))
+                                    .toggleStyle(.switch).controlSize(.small).labelsHidden().tint(Theme.green)
+                                    .help("Закрывать полностью: окна и меню приложения")
                                 Button { model.removeApp(app) } label: { Image(systemName: "trash") }
                                     .buttonStyle(PillButtonStyle(kind: .destructive)).help("Снять защиту (Touch ID)")
                             }
                             .padding(.vertical, 10)
                             .transition(.opacity.combined(with: .move(edge: .trailing)))
-                            if app != model.protectedApps.last { Divider() }
+                            if app.id != model.protectedApps.last?.id { Divider() }
                         }
                     }
                 }
@@ -152,6 +155,8 @@ struct AppsPage: View {
                 }
             }
             .appear(2)
+            Text("Обычный режим размывает окна. Строгий — закрывает их сплошь и блокирует меню приложения; меню Apple, часы и значки справа остаются доступны.")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.muted).appear(3)
             Text("Это защита от тех, кто сел за твой разблокированный Мак. Тот, кто умеет закрыть Peek через «Мониторинг системы» или терминал, её обойдёт.")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.muted).appear(3)
         }

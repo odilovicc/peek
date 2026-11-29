@@ -158,6 +158,11 @@ final class SettingsModel {
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
+        let strict = NSButton(checkboxWithTitle: "Строгий режим — закрывать полностью: окна и меню (без него только размытие)",
+                              target: nil, action: nil)
+        strict.frame = NSRect(x: 0, y: 0, width: 520, height: 32)
+        panel.accessoryView = strict
+        panel.isAccessoryViewDisclosed = true
         guard panel.runModal() == .OK else { return }
         var apps = AppLockStore.apps
         var refused: [String] = []
@@ -166,12 +171,24 @@ final class SettingsModel {
             let name = FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
             if AppLockStore.forbidden.contains(id) { refused.append(name); continue }
             if !apps.contains(where: { $0.bundleID == id }) {
-                apps.append(ProtectedApp(bundleID: id, name: name, path: url.path))
-                EventLog.log("applock", "protection added: \(name)")
+                apps.append(ProtectedApp(bundleID: id, name: name, path: url.path, fullCover: strict.state == .on))
+                EventLog.log("applock", "protection added: \(name)\(strict.state == .on ? " (strict)" : "")")
             }
         }
         save(apps)
         if !refused.isEmpty { message = "❌ Нельзя защитить: \(refused.joined(separator: ", "))" }
+    }
+
+    func setFullCover(_ app: ProtectedApp, _ enabled: Bool) {
+        run {
+            if !enabled { try await self.requireTouchID("выключить строгий режим для \(app.name)") }
+            self.save(AppLockStore.apps.map { entry in
+                var entry = entry
+                if entry.bundleID == app.bundleID { entry.fullCover = enabled }
+                return entry
+            })
+            EventLog.log("settings", "strict mode \(app.name) → \(enabled)")
+        }
     }
 
     func removeApp(_ app: ProtectedApp) {

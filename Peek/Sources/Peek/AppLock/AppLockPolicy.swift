@@ -54,7 +54,25 @@ struct ProtectedApp: Codable, Equatable, Identifiable {
     let bundleID: String
     let name: String
     let path: String
+    /// "Строгий режим": opaque cover over the windows AND the app's menus (default: blur only).
+    var fullCover = false
     var id: String { bundleID }
+
+    init(bundleID: String, name: String, path: String, fullCover: Bool = false) {
+        self.bundleID = bundleID
+        self.name = name
+        self.path = path
+        self.fullCover = fullCover
+    }
+
+    /// Entries saved before `fullCover` existed must keep loading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try c.decode(String.self, forKey: .bundleID)
+        name = try c.decode(String.self, forKey: .name)
+        path = try c.decode(String.self, forKey: .path)
+        fullCover = try c.decodeIfPresent(Bool.self, forKey: .fullCover) ?? false
+    }
 }
 
 /// UserDefaults-backed: it must be readable while the Peek session is closed (Touch ID still works then).
