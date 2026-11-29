@@ -28,21 +28,20 @@ struct LockIslandView: View {
         .animation(.easeInOut(duration: 0.2), value: coordinator.phase)
     }
 
-    @ViewBuilder private var icon: some View {
+    private var glyph: FaceGlyph.State {
         switch coordinator.phase {
-        case .scanning:
-            Image(systemName: "faceid").font(.system(size: 31, weight: .light))
-                .symbolEffect(.pulse, options: .repeating)
-        case .success:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 31))
-                .foregroundStyle(IslandPalette.green)
-                .symbolEffect(.bounce, value: coordinator.phase)
-        case .failure:
-            Image(systemName: "faceid").font(.system(size: 31, weight: .light)).foregroundStyle(.orange)
-        case .notice:
+        case .scanning: return .scanning
+        case .success: return .success
+        case .failure: return .failure
+        default: return .idle
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        if case .notice = coordinator.phase {
             Image(systemName: "exclamationmark.circle").font(.system(size: 28)).foregroundStyle(.orange)
-        case .armed, .hidden:
-            Image(systemName: "faceid").font(.system(size: 31, weight: .light)).foregroundStyle(IslandPalette.secondary)
+        } else {
+            FaceGlyph(state: glyph, size: 30)
         }
     }
 

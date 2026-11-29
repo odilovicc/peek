@@ -54,14 +54,19 @@ final class AppController: NSObject, NSWindowDelegate {
             let model = SettingsModel(core: core)
             model.onSetup = { [weak self] in self?.showOnboarding() }
             model.onDiagnostics = { [weak self] in self?.showDiagnostics() }
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 580),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 720),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
-            window.title = "Настройки Peek"
+            window.title = "Peek"
+            // Web-app look: content runs under a transparent title bar, light appearance.
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.appearance = NSAppearance(named: .aqua)
+            window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.contentViewController = NSHostingController(rootView: SettingsView(model: model))
-            window.setContentSize(NSSize(width: 820, height: 580))
+            window.setContentSize(NSSize(width: 1060, height: 720))
             window.center()
             settingsWindow = window
         }

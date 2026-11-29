@@ -1,3 +1,5 @@
+// Main window: custom sidebar with quick search + card-based pages.
+
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Identifiable {
@@ -12,32 +14,33 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .unlock: return "Разблокировка"
         case .security: return "Безопасность"
         case .general: return "Основные"
-        case .journal: return "Журнал"
+        case .journal: return "Активность"
         case .about: return "О программе"
         }
     }
 
     var icon: String {
         switch self {
-        case .overview: return "gauge.with.dots.needle.50percent"
+        case .overview: return "square.grid.2x2"
         case .face: return "faceid"
-        case .unlock: return "lock.open.fill"
-        case .security: return "shield.lefthalf.filled"
-        case .general: return "gearshape.fill"
-        case .journal: return "list.bullet.rectangle"
-        case .about: return "info.circle.fill"
+        case .unlock: return "lock.open"
+        case .security: return "shield"
+        case .general: return "gearshape"
+        case .journal: return "waveform.path.ecg"
+        case .about: return "info.circle"
         }
     }
 
-    var tint: Color {
+    /// Words the quick search matches, besides the title.
+    var keywords: String {
         switch self {
-        case .overview: return .blue
-        case .face: return .green
-        case .unlock: return .orange
-        case .security: return .red
-        case .general: return .gray
-        case .journal: return .purple
-        case .about: return .teal
+        case .overview: return "статус готов статистика главная"
+        case .face: return "сканировать удалить пароль онбординг"
+        case .unlock: return "пробуждение блокировка системные окна тачпад вибрация таймаут"
+        case .security: return "liveness живое фото порог сессия touch id сброс"
+        case .general: return "автозапуск вход камера диагностика"
+        case .journal: return "журнал лог события история"
+        case .about: return "версия лицензии"
         }
     }
 }
@@ -45,308 +48,202 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @Bindable var model: SettingsModel
     @State private var section: SettingsSection = .overview
+    @State private var query = ""
+    @FocusState private var searching: Bool
+    @Namespace private var selection
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsSection.allCases, selection: $section) { item in
-                Label {
-                    Text(item.title)
-                } icon: {
-                    Image(systemName: item.icon)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(item.tint.gradient))
-                }
-                .padding(.vertical, 3)
-                .tag(item)
-            }
-            .navigationSplitViewColumnWidth(210)
-        } detail: {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 232)
+            Rectangle().fill(Theme.border).frame(width: 1)
             VStack(spacing: 0) {
-                page
-                if let message = model.message {
-                    Text(message)
-                        .font(.callout)
-                        .foregroundStyle(message.hasPrefix("❌") ? .red : .green)
-                        .padding(.bottom, 12)
+                topBar
+                ScrollViewReader { scroller in
+                ScrollView {
+                    Color.clear.frame(height: 0).id("top")
+                    page
+                        .padding(.horizontal, 28).padding(.bottom, 28)
+                        .frame(maxWidth: 880)
+                        .frame(maxWidth: .infinity)
+                        .id(section)
+                        .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
+                }
+                .defaultScrollAnchor(.top)
+                .onChange(of: section) { _, _ in scroller.scrollTo("top", anchor: .top) }
+                .onAppear { DispatchQueue.main.async { scroller.scrollTo("top", anchor: .top) } }
                 }
             }
-            .navigationTitle(section.title)
+            .background(Theme.canvas)
         }
-        .frame(minWidth: 760, minHeight: 540)
-        .onAppear { model.refresh() }
-        .onChange(of: section) { _, _ in model.clearMessage(); model.refresh() }
+        .overlay(alignment: .bottom) { toast }
+        .frame(minWidth: 940, minHeight: 640)
+        .preferredColorScheme(.light)
+        .environment(\.locale, Locale(identifier: "ru_RU"))
+        .tint(Theme.accent)
+        .ignoresSafeArea()
+        .onAppear {
+            model.refresh()
+            model.loadJournal()
+            // Don't let the search field grab focus when the window opens.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSApp.keyWindow?.makeFirstResponder(nil) }
+        }
+        .onChange(of: section) { _, _ in model.clearMessage(); model.refresh(); model.loadJournal() }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
             model.refresh()
-            if section == .journal { model.loadJournal() }
+            model.loadJournal()
+        }
+    }
+
+    private func go(_ next: SettingsSection) {
+        withAnimation(Theme.spring) { section = next }
+        query = ""
+        searching = false
+    }
+
+    // MARK: Sidebar
+
+    private var results: [SettingsSection] {
+        let q = query.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return SettingsSection.allCases }
+        return SettingsSection.allCases.filter { ($0.title + " " + $0.keywords).lowercased().contains(q) }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: "faceid")
+                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.ink))
+                Text("Peek").font(.system(size: 16, weight: .bold)).foregroundStyle(Theme.ink)
+                Spacer()
+            }
+            .padding(.top, 38).padding(.bottom, 14).padding(.horizontal, 6)
+
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
+                TextField("Быстрый поиск", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searching)
+                    .onSubmit { if let first = results.first { go(first) } }
+                Tag(text: "⌘K", color: Theme.muted)
+            }
+            .font(.system(size: 12.5))
+            .padding(.horizontal, 10).frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(searching ? Theme.accent.opacity(0.6) : Theme.border))
+            .background(Button("") { searching = true }.keyboardShortcut("k").opacity(0))
+            .padding(.bottom, 10)
+
+            ForEach(results) { item in navRow(item) }
+            Spacer()
+            sessionCard
+        }
+        .padding(12)
+        .background(Theme.sidebar)
+    }
+
+    private func navRow(_ item: SettingsSection) -> some View {
+        let selected = item == section
+        let rejected = model.stats.rejectedToday
+        return Button { go(item) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: item.icon).frame(width: 18)
+                Text(item.title)
+                Spacer()
+                if item == .journal, rejected > 0 {
+                    Text("\(rejected)").font(.system(size: 10.5, weight: .semibold)).monospacedDigit()
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.border))
+                }
+            }
+            .font(.system(size: 13, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? Theme.ink : Theme.muted)
+            .padding(.horizontal, 10).frame(height: 34)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.055))
+                        .matchedGeometryEffect(id: "nav", in: selection)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var sessionCard: some View {
+        let open = model.core.vault.isUnlocked
+        return HStack(spacing: 10) {
+            Circle().fill(open ? Theme.green : Theme.amber).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(open ? "Сессия открыта" : "Сессия закрыта").font(.system(size: 12, weight: .semibold))
+                Text(model.sessionDetail).font(.system(size: 11)).foregroundStyle(Theme.muted)
+            }
+            Spacer()
+            if model.core.vault.state != .missing {
+                Button { open ? model.closeSession() : model.openSession() } label: {
+                    Image(systemName: open ? "lock" : "touchid")
+                }
+                .buttonStyle(PillButtonStyle())
+                .help(open ? "Закрыть сессию" : "Открыть по Touch ID")
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border))
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            Text(section.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+            Spacer()
+            Button { model.onDiagnostics() } label: { Image(systemName: "camera.viewfinder") }
+                .buttonStyle(PillButtonStyle()).help("Диагностика камеры")
+            Button { model.onSetup() } label: { Label("Сканировать лицо", systemImage: "faceid") }
+                .buttonStyle(PillButtonStyle(kind: .primary))
+        }
+        .padding(.horizontal, 28).frame(height: 64).padding(.top, 4)
+    }
+
+    @ViewBuilder private var toast: some View {
+        if let message = model.message {
+            Text(message)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(Capsule().fill(message.hasPrefix("❌") ? Theme.red : Theme.ink))
+                .padding(.bottom, 18)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: message) {
+                    try? await Task.sleep(for: .seconds(3.5))
+                    withAnimation(Theme.spring) { model.clearMessage() }
+                }
         }
     }
 
     @ViewBuilder private var page: some View {
         switch section {
-        case .overview: OverviewPage(model: model)
+        case .overview: OverviewPage(model: model, showActivity: { go(.journal) })
         case .face: FacePage(model: model)
         case .unlock: UnlockPage(model: model)
         case .security: SecurityPage(model: model)
         case .general: GeneralPage(model: model)
-        case .journal: JournalPage(model: model)
-        case .about: AboutPage(model: model)
+        case .journal: ActivityPage(model: model)
+        case .about: AboutPage()
         }
     }
 }
 
-// MARK: - Shared pieces
-
-private struct StatusRow: View {
+struct PageTitle: View {
     let title: String
-    let ok: Bool
-    let detail: String
-    var actionTitle: String?
-    var action: () -> Void = {}
-
+    let subtitle: String
     var body: some View {
-        HStack {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(ok ? .green : .orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if !ok, let actionTitle { Button(actionTitle, action: action) }
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(Theme.ink)
+            Text(subtitle).font(.system(size: 13)).foregroundStyle(Theme.muted)
         }
-    }
-}
-
-private struct Hint: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.caption).foregroundStyle(.secondary) }
-}
-
-// MARK: - Pages
-
-private struct OverviewPage: View {
-    let model: SettingsModel
-
-    private var sessionDetail: String {
-        if case .unlocked(let until) = model.core.vault.state, model.core.vault.isUnlocked {
-            return "Открыта до \(until.formatted(date: .omitted, time: .shortened))"
-        }
-        return model.core.vault.state == .missing ? "Peek ещё не настроен" : "Закрыта — вход лицом не работает"
-    }
-
-    private var ready: Bool {
-        model.core.vault.isUnlocked && model.core.isSetUp && model.cameraGranted && model.accessibilityGranted
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                HStack(spacing: 16) {
-                    Image(systemName: "faceid").font(.system(size: 44, weight: .light))
-                        .foregroundStyle(ready ? .green : .orange)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(ready ? "Peek готов" : "Нужно внимание").font(.title2.weight(.semibold))
-                        Hint(ready ? "Мак можно открыть взглядом." : "Исправь отмеченные пункты ниже.")
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-            Section("Состояние") {
-                StatusRow(title: "Сессия Touch ID", ok: model.core.vault.isUnlocked, detail: sessionDetail,
-                          actionTitle: model.core.vault.state == .missing ? nil : "Открыть") { model.openSession() }
-                StatusRow(title: "Лицо и пароль", ok: model.core.vault.state != .missing && (!model.core.vault.isUnlocked || model.core.isSetUp),
-                          detail: model.core.vault.state == .missing ? "Не настроены" : "Сохранены в зашифрованном виде",
-                          actionTitle: "Настроить") { model.onSetup() }
-                StatusRow(title: "Камера", ok: model.cameraGranted, detail: "Чтобы видеть лицо",
-                          actionTitle: "Разрешить") { Task { await Permissions.requestCamera() } }
-                StatusRow(title: "Универсальный доступ", ok: model.accessibilityGranted, detail: "Чтобы вводить пароль",
-                          actionTitle: "Разрешить") { Permissions.requestAccessibility() }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct FacePage: View {
-    let model: SettingsModel
-    @State private var password = ""
-    @State private var confirmingDelete = false
-
-    var body: some View {
-        Form {
-            Section("Лицо") {
-                if let face = model.identity {
-                    LabeledContent("Отсканировано", value: face.samples.first?.capturedAt.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                    LabeledContent("Снимков-эмбеддингов", value: "\(face.samples.count)")
-                    Hint("Фотографии не сохраняются — только числовые векторы, зашифрованные.")
-                } else {
-                    Hint(model.core.vault.isUnlocked ? "Лицо не сохранено." : "Открой сессию, чтобы увидеть данные.")
-                }
-                HStack {
-                    Button("Отсканировать заново…") { model.onSetup() }
-                    if model.identity != nil {
-                        Button("Удалить лицо", role: .destructive) { confirmingDelete = true }
-                    }
-                }
-            }
-            Section("Пароль от Мака") {
-                LabeledContent("Статус", value: model.core.vault.isUnlocked ? (model.hasPassword ? "Сохранён" : "Не сохранён") : "Сессия закрыта")
-                HStack {
-                    SecureField("Новый пароль", text: $password)
-                    Button("Сохранить") { model.changePassword(password); password = "" }
-                        .disabled(password.isEmpty)
-                }
-                Hint("Нужно после смены пароля macOS. Пароль проверяется перед сохранением.")
-            }
-        }
-        .formStyle(.grouped)
-        .confirmationDialog("Удалить сохранённое лицо?", isPresented: $confirmingDelete) {
-            Button("Удалить", role: .destructive) { model.deleteFace() }
-        }
-    }
-}
-
-private struct UnlockPage: View {
-    @Bindable var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section("Экран блокировки") {
-                Toggle("Сканировать при пробуждении", isOn: $model.scansOnWake)
-                Hint("После сна, открытия крышки или заставки.")
-                Toggle("Сканировать сразу после ручной блокировки", isOn: $model.scansOnManualLock)
-                Hint("Если включить, Мак может тут же открыться, пока ты перед ним. Без этого — наведи курсор на остров.")
-            }
-            Section("Системные окна") {
-                Toggle("Заполнять окна «введите пароль»", isOn: $model.systemPrompts)
-                Hint("Окна администратора и связки ключей. Пароль вводится, только пока фокус в поле этого окна.")
-            }
-            Section("Сканирование") {
-                Picker("Искать лицо не дольше", selection: $model.scanTimeout) {
-                    ForEach([5.0, 8.0, 12.0, 20.0], id: \.self) { Text("\(Int($0)) с").tag($0) }
-                }
-                Toggle("Отклик тачпада", isOn: $model.haptics)
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct SecurityPage: View {
-    let model: SettingsModel
-    @State private var confirmingReset = false
-
-    var body: some View {
-        Form {
-            Section("Проверка живого лица") {
-                Picker("Режим", selection: Binding(get: { model.liveness }, set: { model.setLiveness($0) })) {
-                    ForEach(LivenessSetting.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Hint(model.liveness.explanation)
-            }
-            Section("Строгость распознавания") {
-                Slider(value: Binding(get: { Double(model.threshold) }, set: { model.previewThreshold(Float(($0 * 100).rounded() / 100)) }),
-                       in: Double(PeekSettings.thresholdRange.lowerBound)...Double(PeekSettings.thresholdRange.upperBound)) {
-                    Text(String(format: "Порог %.2f", model.threshold)).monospacedDigit()
-                } minimumValueLabel: { Text("мягче").font(.caption) } maximumValueLabel: { Text("строже").font(.caption) }
-                onEditingChanged: { editing in if !editing { model.commitThreshold() } }
-                Hint("Обычно твоё лицо даёт 0.70–0.90, чужое — ниже 0.40. По умолчанию 0.66.")
-            }
-            Section("Сессия Touch ID") {
-                Picker("Длится", selection: Binding(get: { model.sessionHours }, set: { model.setSessionHours($0) })) {
-                    ForEach([1, 4, 8, 24], id: \.self) { Text("\($0) ч").tag($0) }
-                }
-                Button("Закрыть сессию сейчас") { model.closeSession() }.disabled(!model.core.vault.isUnlocked)
-                Hint("Пока сессия закрыта, Peek не может открыть Мак.")
-            }
-            Section {
-                Button("Удалить все данные Peek…", role: .destructive) { confirmingReset = true }
-                    .disabled(model.core.vault.state == .missing)
-            }
-            Section {
-                Hint("Peek — удобство, а не защита уровня Face ID: у вебкамеры нет датчика глубины, видео с тобой может пройти. Ослабление любой настройки здесь требует Touch ID.")
-            }
-        }
-        .formStyle(.grouped)
-        .confirmationDialog("Удалить лицо и пароль из Peek?", isPresented: $confirmingReset) {
-            Button("Удалить всё", role: .destructive) { model.resetEverything() }
-        }
-    }
-}
-
-private struct GeneralPage: View {
-    @Bindable var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section("Запуск") {
-                Toggle("Запускать при входе в систему", isOn: Binding(get: { model.loginEnabled }, set: { model.setLogin($0) }))
-                    .disabled(!LoginItem.isInstalled)
-                if !LoginItem.isInstalled { Hint("Доступно для копии в /Applications (scripts/install.sh).") }
-            }
-            Section("Камера") {
-                Picker("Камера", selection: $model.cameraID) {
-                    Text("Встроенная (по умолчанию)").tag("")
-                    ForEach(model.cameras) { Text($0.name).tag($0.id) }
-                }
-                Hint("Порог и лицо настроены под камеру, которой сканировали. После смены камеры отсканируй лицо заново.")
-            }
-            Section("Инструменты") {
-                Button("Диагностика камеры и распознавания…") { model.onDiagnostics() }
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct JournalPage: View {
-    let model: SettingsModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Hint("Последние события, новые сверху. Паролей и фото здесь нет.")
-                Spacer()
-                Button("Открыть файл") { model.revealJournal() }
-            }
-            List(Array(model.journal.enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(color(for: line))
-                    .textSelection(.enabled)
-            }
-            .listStyle(.inset(alternatesRowBackgrounds: true))
-        }
-        .padding(16)
-        .onAppear { model.loadJournal() }
-    }
-
-    private func color(for line: String) -> Color {
-        if line.contains("DENIED") || line.contains("NOT ") || line.contains("failed") { return .orange }
-        if line.contains("ACCEPTED") || line.contains("MATCH ") { return .green }
-        return .primary
-    }
-}
-
-private struct AboutPage: View {
-    let model: SettingsModel
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "faceid").font(.system(size: 72, weight: .thin)).foregroundStyle(.green)
-            Text("Peek").font(.largeTitle.weight(.bold))
-            Text("Версия \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")")
-                .foregroundStyle(.secondary)
-            Text("Разблокировка Мака взглядом. Всё обрабатывается на этом компьютере.")
-            Divider().padding(.horizontal, 80)
-            Text("Части кода — Glance (MIT, Jonathan Zhou) и SkyLightWindow (MIT, Lakr233).\nМодель ArcFace — InsightFace, только для некоммерческого использования.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .padding(30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
     }
 }

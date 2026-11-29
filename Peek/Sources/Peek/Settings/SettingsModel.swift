@@ -6,6 +6,7 @@ import AppKit
 import AVFoundation
 import LocalAuthentication
 import Observation
+import SwiftUI
 
 struct CameraOption: Identifiable, Hashable {
     let id: String
@@ -38,6 +39,8 @@ final class SettingsModel {
     private(set) var cameraGranted = false
     private(set) var accessibilityGranted = false
     private(set) var journal: [String] = []
+    private(set) var activity: [ActivityItem] = []
+    private(set) var stats = ActivityStats()
     /// Result line under the current page ("Пароль сохранён", errors…).
     private(set) var message: String?
 
@@ -53,6 +56,13 @@ final class SettingsModel {
     }
 
     func clearMessage() { message = nil }
+
+    var sessionDetail: String {
+        if case .unlocked(let until) = core.vault.state, core.vault.isUnlocked {
+            return "До \(until.formatted(.dateTime.hour().minute().locale(Locale(identifier: "ru_RU"))))"
+        }
+        return core.vault.state == .missing ? "Peek не настроен" : "Вход лицом не работает"
+    }
 
     // MARK: Face / vault
 
@@ -146,6 +156,8 @@ final class SettingsModel {
     func loadJournal() {
         let text = (try? String(contentsOf: EventLog.url, encoding: .utf8)) ?? ""
         journal = text.split(separator: "\n").suffix(300).reversed().map(String.init)
+        let items = Activity.items(from: text)
+        if items != activity { withAnimation(Theme.spring) { activity = items; stats = Activity.stats(from: text) } }
     }
 
     func revealJournal() { NSWorkspace.shared.open(EventLog.url) }
