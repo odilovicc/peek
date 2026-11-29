@@ -44,6 +44,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let prompts = action("Заполнять системные окна пароля", #selector(togglePrompts))
         prompts.state = PeekSettings.unlocksSystemPrompts ? .on : .off
         menu.addItem(prompts)
+        if LoginItem.isInstalled {
+            let login = action("Запускать при входе в систему", #selector(toggleLogin))
+            login.state = LoginItem.isEnabled ? .on : .off
+            menu.addItem(login)
+        }
         menu.addItem(.separator())
         menu.addItem(action("Диагностика…", #selector(diagnostics)))
         menu.addItem(action("Открыть журнал", #selector(openLog)))
@@ -82,5 +87,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         EventLog.log("settings", "system prompts → \(PeekSettings.unlocksSystemPrompts)")
     }
     @objc private func openLog() { NSWorkspace.shared.open(EventLog.url) }
+    @objc private func toggleLogin() { LoginItem.setEnabled(!LoginItem.isEnabled) }
     @objc private func quit() { NSApp.terminate(nil) }
 }

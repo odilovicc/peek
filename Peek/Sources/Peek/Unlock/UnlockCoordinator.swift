@@ -101,6 +101,12 @@ final class UnlockCoordinator {
     private func evaluateLock(autoScan: Bool) {
         guard LockMonitor.isScreenLocked(), !monitor.isSleeping else { return }
         context = .lockScreen
+        if SystemAuthState.requiresManualPassword {
+            EventLog.log("lock", "macOS requires a typed password — staying out of the way")
+            stopStream()
+            hide()
+            return
+        }
         if case .scanning = phase { return }
         if phase == .success { return }
         if let problem = readinessProblem {
@@ -124,7 +130,7 @@ final class UnlockCoordinator {
         }
         // Expired session: the user just typed their password anyway — ask for Touch ID now so
         // the next lock can be face-unlocked.
-        if core.vault.state != .missing, !core.vault.isUnlocked {
+        if core.vault.state != .missing, !core.vault.isUnlocked, !SystemAuthState.requiresManualPassword {
             Task { try? await core.vault.unlock(reason: "включить разблокировку лицом") }
         }
     }
@@ -159,6 +165,7 @@ final class UnlockCoordinator {
     // MARK: Readiness
 
     private var readinessProblem: String? {
+        if SystemAuthState.requiresManualPassword { return "macOS требует пароль вручную" }
         if core.vault.state == .missing { return "Peek не настроен" }
         if !core.vault.isUnlocked { return "Сессия Peek закрыта — войди паролем" }
         if !core.isSetUp { return "Peek не настроен до конца" }

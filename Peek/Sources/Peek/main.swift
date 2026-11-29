@@ -20,12 +20,17 @@ final class AppController: NSObject, NSWindowDelegate {
         unlocker.start()
         self.unlocker = unlocker
 
+        LoginItem.enableOnFirstInstalledLaunch()
+        EventLog.log("app", "path: \(Bundle.main.bundlePath) · login item: \(LoginItem.statusDescription) · camera: \(Permissions.camera) · accessibility: \(Permissions.accessibility)")
+
         switch core.vault.state {
         case .missing:
             showOnboarding()
         case .locked:
             // Face unlock needs an open session; ask right away instead of failing at the lock screen.
-            Task { try? await core.vault.unlock(reason: "включить разблокировку лицом") }
+            if !SystemAuthState.requiresManualPassword {
+                Task { try? await core.vault.unlock(reason: "включить разблокировку лицом") }
+            }
         case .unlocked:
             break
         }
